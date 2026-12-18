@@ -1,0 +1,10 @@
+/target/
+/.build/
+/dist/
+/data/
+*.db*
+*.sqlite*
+*.pdb
+*.log
+.env*
+/WebView2/

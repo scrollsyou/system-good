@@ -1,51 +1,57 @@
-# System Good
+<h1 align="center"><img src="docs/images/mark.svg" width="31" alt=""> System Good</h1>
 
-面向 Windows 11 x64 的本地网络活动记录器与系统检查工具。Rust 编写，提供中文桌面界面和独立的 MCP stdio 程序。
+<p align="center"><strong>哪个应用在后台上传？它什么时候联网，又是从哪里自启的？</strong></p>
+<p align="center">在 Windows 11 上按程序回看网络活动。默认静默记录，历史在本机保留 180 天。</p>
 
-**v0.1.0 预览版**以只读诊断为主。可修改本软件自己的配置。不会自动设置 Windows 防火墙、更新服务、启动项、注册表或广告偏好。未签名，不附带安装程序。
+<p align="center">
+  <a href="https://github.com/scrollsyou/system-good/releases/download/v0.1.0/SystemGood-v0.1.0-win-x64.zip"><img src="docs/images/download.svg" width="400" alt="下载 Windows 11 x64 绿色版，ZIP，2.68 MiB"></a>
+</p>
+<p align="center">
+  <a href="https://github.com/scrollsyou/system-good/releases/download/v0.1.0/SystemGood-v0.1.0-win-x64.zip"><strong>直接下载 ZIP</strong></a>　·　<a href="https://github.com/scrollsyou/system-good/releases/tag/v0.1.0">v0.1.0 预览版说明</a>　·　<a href="https://github.com/scrollsyou/system-good/releases/download/v0.1.0/SHA256SUMS.txt">SHA-256 校验</a>　·　<a href="docs/guide.md">使用指南</a>
+</p>
 
-## 使用
+<p align="center">完整解压后双击 <code>system-good.exe</code>　·　免安装　·　无需另装 .NET　·　未签名</p>
 
-1. 下载发行包及 SHA256SUMS.txt。在 PowerShell 中运行 `Get-FileHash .\SystemGood-v0.1.0-win-x64.zip`，核对哈希。
-2. 解压到本人独占、可写的本地目录。保留两个 EXE 在同一文件夹，启动 `system-good.exe`。界面使用系统 WebView2 Runtime，无需另装 .NET SDK。
-3. 默认开启静默记录。首次汇总通常需要一个写入周期。关闭窗口默认停止采集，可在「设置中心」启用关闭后继续记录。重启或注销后需重新打开软件，不添加开机自启。
-4. 卸载前先暂停记录并撤销 Agent 授权，移除客户端对应配置，退出应用。数据保存在程序旁的 `data` 目录。按需保留个人备份，勿将该目录公开。
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/v0.1.0/overview-dark.png">
+  <img src="docs/images/v0.1.0/overview.png" width="100%" alt="运行概览，按应用列出外部地址、局域网和本机回环的接收与发送量">
+</picture>
 
-## 观测范围
+<p align="center"><sub>v0.1.0 界面截图，使用虚构的应用与流量数据。查看 <a href="docs/images/v0.1.0/overview.png">浅色大图</a> 或 <a href="docs/images/v0.1.0/overview-dark.png">深色大图</a>。</sub></p>
 
-| 功能 | 本版行为 |
+## 从一笔上传查到启动入口
+
+图中的 `CloudSync.exe` 在近 7 天发送了 **812.4 MiB**。要判断这是不是一次正常的文件同步，可以先核对两个线索。
+
+| ① 上传集中在哪个时段？ | ② 它为什么会启动？ |
 | --- | --- |
-| 按应用记录 | 优先读取 Microsoft-Windows-Kernel-Network 的 TCP 和 UDP 事件。无权限时采用 TCP 表快照，显示已建立连接的采样次数。一次连接可能多次出现，短连接可能漏记，快照不能折算为流量 |
-| 归属与代理 | 以进程路径区分应用。退出、受保护的进程和 PID 重用可能造成未归属或误归属。外部地址、局域网、回环按地址特征估计，回环有可能是代理入口。不要把各段相加作为整机外网总量 |
-| 历史 | 按写入时刻以 UTC 分桶，默认保留 180 个日历日，可设 1–730 天。最近 7 天按小时，之前按天。启动和跨日清理，缩短范围立即清理。关机、休眠、退出前未写入的批次和故障可能造成空档。数据库主文件默认上限约 512 MiB，临时日志及 WebView2 缓存另计。空间不足可能停止采集 |
-| 自启 | 展示 Run、RunOnce、启动目录、部分自动服务。登记不代表实际启动。未覆盖全部计划任务或打包应用，无法判定某项一定无用 |
-| 联网与更新器 | 新安装程序和更新进程同样参与采集。提供程序路径和高级防火墙手动操作指引。没有首连拦截、自动跟随路径变化、限制全部更新器或代理穿透防护 |
-| Windows 更新 | 显示功能、质量更新暂停诊断和复核时间，可记录长期暂停意向。**没有自动续期或永久停更**。需在系统设置操作，注册表诊断可能与实际状态不同 |
-| 安全与推荐 | 手动发起 Defender 和防火墙状态检查，读取部分广告和推荐偏好，提供系统入口。检查调用系统自带 Windows PowerShell，不安装运行时 |
-| Agent | 默认关闭，脱敏汇总、受限提案、本机审批、审计、撤权。没有任意命令、文件、SQL 或系统策略写入工具 |
+| [![深色界面中的应用路径和每小时流量](docs/images/v0.1.0/detail.png)](docs/images/v0.1.0/detail.png) | [![自启管理中的登记名称、来源和范围](docs/images/v0.1.0/startup.png)](docs/images/v0.1.0/startup.png) |
+| 在「联网历史」点应用名，查看程序路径和分时明细。示例中有一个小时就发送了 **298.4 MiB**。对照自己的同步时间，注意表格使用 UTC。 | 在「自启管理」搜索 `CloudSync`。示例显示它登记在当前用户的 Run 项中。登记只是线索，不能证明它一定随登录运行。 |
 
-[微软关于暂停更新的说明](https://support.microsoft.com/en-us/windows/deployment/updates-lifecycle/pause-updates-in-windows)列出了支持日历的版本每次最多可选从当天起 35 天，可再次延长。暂停可能延迟安全修复。此工具不会禁用更新服务或 Defender。
+## 让记录按你的方式工作
 
-## MCP
+| 记录多久，由你决定 | 让 Agent 帮忙分析 |
+| --- | --- |
+| [![设置中心的后台记录、保留时间与写入间隔](docs/images/v0.1.0/settings.png)](docs/images/v0.1.0/settings.png) | [![Agent 接入页显示读取期限、撤权按钮和一项待审批提案](docs/images/v0.1.0/agent.png)](docs/images/v0.1.0/agent.png) |
+| 保留期可设为 **1–730 天**，最近 7 天按小时查看，更早按天汇总。关窗默认停止记录，需要持续观察时可开启后台记录。 | 通过本机 MCP 授予只读权限，或允许 Agent 提交配置提案。你可以限制查询天数、逐项审批、随时撤权。默认关闭，无常驻 HTTP 端口。 |
 
-在「Agent 接入」选择可查询天数和是否允许提案，生成配置。将生成的 JSON 仅交给受信任的本机客户端。客户端需支持 [MCP stdio](https://modelcontextprotocol.io/specification/latest/basic/transports) 和本地进程环境变量。各宿主的配置格式可能不同。使用 [官方 Rust SDK](https://github.com/modelcontextprotocol/rust-sdk)，无需 HTTP 端口。
+还可以在「更新管理」核对 Windows 暂停日期，在「安全与推荐」按需检查 Defender、防火墙和广告偏好。
 
-- 进程为同目录的 `system-good-mcp.exe`。配置包含一次显示的 `SYSTEM_GOOD_KEY`，不要把它发给模型、贴进聊天或提交到 Git。授权 30 天后过期，新授权替换旧授权。
-- `capabilities_list`、`settings_get`、`coverage_get`、`usage_top`、`usage_series`、`startup_list`、`updates_status`、`security_check`、`promotions_list`、`audit_list` 提供查询。历史查询可传 `days`、`app`、`page`。应用用编号代替真实路径，每页最多 100 条。
-- `change_plan` 支持 `enabled`、`retention`、`interval`、`background`、`pause_goal` 和仅收紧的 `agent_limit`。提案 5 分钟后失效，用户需在桌面端刷新并逐一复核。用 `change_status` 查询结果。授权和提案不会自动弹窗。
-- 数据库只保存配对密钥的哈希。使用系统文件权限保护存储目录。历史库内的程序路径是明文。拥有同一 Windows 用户文件读写权限的进程可以绕过应用内权限，切勿把本程序当作隔离沙箱。ETW 可能观察到其他会话的活动，仅在获准的个人电脑上使用。客户端可能把查询结果交给外部模型。
+## 第一次运行
 
-## 从源码构建
+1. **[下载 Windows 绿色版](https://github.com/scrollsyou/system-good/releases/download/v0.1.0/SystemGood-v0.1.0-win-x64.zip)**，完整解压到自己可写的目录，例如 `D:\SystemGood`。保留两个 EXE 在一起。只用桌面界面时，无需配置 Agent。
+2. **双击 `system-good.exe`**。先正常使用几个应用，约 30 秒后刷新「运行概览」。程序从启动后开始记录，无法补回安装前的历史。
+3. **看左上方的采集方式**。显示「ETW 收发量」时，可查看 TCP 和 UDP 流量估计。显示「TCP 采样」时，只能看到已建立连接被观察到的次数，不能换算成字节数。
 
-使用 Windows x64、Rust 1.89 或兼容的更新版本、MSVC C++ 工具和 Windows SDK。界面使用 Wry 和 Tao，静态资源内嵌，无需 Node.js。
+> [!NOTE]
+> 预览版提供观察和诊断。自启、限网与推荐偏好需在 Windows 中手动调整。记录长期暂停意向不会自动续期或永久关闭 Windows 更新。
 
-```powershell
-cargo fmt --all -- --check
-cargo clippy --locked --all-targets -- -D warnings
-cargo test --locked
-cargo build --locked --release
-```
+## 隐私与 Agent
 
-在独立目录运行测试副本 `system-good.exe --smoke-ui`，检查 `data/ui-test.json` 中的十页加载结果。`--sample-once` 进行短时真实网络采集并在本地写入汇总。请在获准的设备上运行。
+历史库保存在程序旁的 `data` 目录，含程序路径和统计值，不记录数据包内容、远端 IP、域名或命令行。**请勿公开这个目录或配对密钥。** 如果连接云端 Agent，客户端可能将脱敏结果发送到外部模型。
 
-源码采用 [MIT](LICENSE) 许可证。发行包中的依赖各自遵循上游许可。
+**配对后的提问示例**
+
+> 检查最近 7 天的记录是否完整。按外部发送量列出前三个应用编号，指出上传最集中的时段。如果只有 TCP 采样，请说明限制，不估算流量。
+
+[安装与常见问题](docs/guide.md) · [MCP 配置及工具清单](docs/guide.md#mcp) · [下载源码](https://github.com/scrollsyou/system-good/releases/download/v0.1.0/SystemGood-v0.1.0-source.zip) · [从源码构建](docs/guide.md#从源码构建) · [MIT 许可证](LICENSE)

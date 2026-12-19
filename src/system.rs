@@ -20,6 +20,11 @@ fn string(root: HKEY, key: &str, name: &str) -> Option<String> {
     reg(root, key)?.get_value(name).ok()
 }
 pub fn updates() -> Result<Value> {
+    let mut data = pause_calendar()?;
+    data["agent_report"] = json!(crate::policy::agent_report().ok());
+    Ok(data)
+}
+pub fn pause_calendar() -> Result<Value> {
     let ux = r"SOFTWARE\Microsoft\WindowsUpdate\UX\Settings";
     let status = r"SOFTWARE\Microsoft\WindowsUpdate\UpdatePolicy\Settings";
     let date = |k| {
@@ -32,11 +37,8 @@ pub fn updates() -> Result<Value> {
     let u = date("PauseUpdatesExpiryTime");
     let fs = number(HKEY_LOCAL_MACHINE, status, "PausedFeatureStatus");
     let qs = number(HKEY_LOCAL_MACHINE, status, "PausedQualityStatus");
-    let managed = reg(
-        HKEY_LOCAL_MACHINE,
-        r"SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate",
-    )
-    .is_some();
+    let policy = crate::policy::status()?;
+    let managed = policy["managed"] == true;
     let now = crate::db::now();
     let consistent = f.is_some() && f == q && f == u;
     let state = if fs == Some(0) && qs == Some(0) {
@@ -77,59 +79,11 @@ pub fn updates() -> Result<Value> {
         }
     }
     Ok(
-        json!({"feature":f,"quality":q,"expiration":u,"state":state,"policy_key_present":managed,"source":"registry_diagnostic","renewal":"user_action_required","review_date":next.map(|x|x.to_string()),"suggested_date":suggestion.map(|x|x.to_string())}),
+        json!({"feature":f,"quality":q,"expiration":u,"state":state,"policy":policy,"policy_key_present":managed,"source":"registry_diagnostic","renewal":"user_action_required","review_date":next.map(|x|x.to_string()),"suggested_date":suggestion.map(|x|x.to_string())}),
     )
 }
 pub fn startup() -> Result<Value> {
-    let mut out = Vec::new();
-    for (h, scope) in [
-        (HKEY_CURRENT_USER, "当前用户"),
-        (HKEY_LOCAL_MACHINE, "本机"),
-    ] {
-        for (key, label) in [
-            (r"SOFTWARE\Microsoft\Windows\CurrentVersion\Run", "Run"),
-            (
-                r"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Run",
-                "Run 32",
-            ),
-            (
-                r"SOFTWARE\Microsoft\Windows\CurrentVersion\RunOnce",
-                "RunOnce",
-            ),
-        ] {
-            if let Some(k) = reg(h, key) {
-                for (name, _) in k.enum_values().flatten().take(500) {
-                    out.push(json!({"name":name,"scope":scope,"kind":label}));
-                }
-            }
-        }
-    }
-    for (var, scope) in [("APPDATA", "当前用户"), ("ProgramData", "本机")] {
-        if let Some(p) = std::env::var_os(var) {
-            let path = PathBuf::from(p).join(r"Microsoft\Windows\Start Menu\Programs\Startup");
-            if let Ok(entries) = std::fs::read_dir(path) {
-                for f in entries.flatten().take(500) {
-                    let name = f.file_name().to_string_lossy().to_string();
-                    if !name.eq_ignore_ascii_case("desktop.ini") {
-                        out.push(json!({"name":name,"scope":scope,"kind":"启动目录"}))
-                    }
-                }
-            }
-        }
-    }
-    let mut unreadable = true;
-    if let Some(s) = reg(HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Services") {
-        unreadable = false;
-        for name in s.enum_keys().flatten() {
-            if let Ok(k) = s.open_subkey(&name)
-                && k.get_value::<u32, _>("Start").ok() == Some(2)
-                && k.get_value::<u32, _>("Type").unwrap_or_default() & 0x30 != 0
-            {
-                out.push(json!({"name":name,"scope":"本机","kind":"自动服务"}))
-            }
-        }
-    }
-    Ok(json!({"rows":out,"services_unreadable":unreadable,"scope":"registration_only"}))
+    crate::startup::list()
 }
 pub fn promotions() -> Result<Value> {
     let opts = [

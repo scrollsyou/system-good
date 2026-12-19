@@ -1,4 +1,7 @@
-use crate::{Change, db};
+use crate::{
+    Change, db,
+    proposals::{self, Request},
+};
 use anyhow::{Result, ensure};
 use rmcp::{
     ServerHandler, ServiceExt,
@@ -129,8 +132,36 @@ impl Server {
             for row in data["rows"].as_array().unwrap() {
                 *counts.entry(row["kind"].as_str().unwrap()).or_insert(0) += 1;
             }
-            Ok(json!({"counts":counts}))
+            let items=data["rows"].as_array().unwrap().iter().filter(|r|r["editable"]==true).take(250)
+                .map(|r|json!({"id":r["id"],"kind":r["kind"],"enabled":r["enabled"]})).collect::<Vec<_>>();
+            Ok(json!({"counts":counts,"editable":items,"tasks_unreadable":data["tasks_unreadable"]}))
         })
+    }
+    #[tool(
+        description = "List managed firewall rules within your history grant, by app alias only."
+    )]
+    fn firewall_list(&self) -> Output {
+        self.run(|c,days|{
+            let f=crate::firewall::inspect(false)?;
+            let from=(db::now()/db::DAY-days+1)*db::DAY;
+            let mut stmt=c.prepare("SELECT id,path FROM app WHERE EXISTS(SELECT 1 FROM activity WHERE activity.app=app.id AND bucket>=?)")?;
+            let mut rows=stmt.query([from])?;
+            let mut rules=vec![];
+            while let Some(r)=rows.next()?{
+                let path=r.get::<_,String>(1)?;
+                let digest=crate::hash(&path.to_lowercase());
+                if let Some(rule)=f["rules"].as_array().unwrap().iter().find(|x|x["id"]==digest){
+                    rules.push(json!({"app":r.get::<_,i64>(0)?,"configured":rule["configured"]}));
+                }
+            }
+            Ok(json!({"ready":f["ready"],"rules":rules}))
+        })
+    }
+    #[tool(
+        description = "Propose one reversible Windows change for local review. Use scoped numeric application IDs or opaque startup IDs. No agent execution or approval. Expires in 300 seconds."
+    )]
+    fn system_plan(&self, Parameters(req): Parameters<Request>) -> Output {
+        self.run(|c, _| proposals::propose(c, &self.client, req))
     }
     #[tool(
         description = "Request local review of enabled, retention, interval, background, pause_goal or a lower agent_limit. No system changes. Expires in 300 seconds."

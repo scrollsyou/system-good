@@ -29,7 +29,10 @@ fn dispatch(dir: &Path, v: &Value, smoke: bool) -> Result<Value> {
             "state",
             "usage",
             "updates",
+            "pause_calendar",
             "startup",
+            "firewall",
+            "review_system",
             "promotions",
             "audit",
             "pending",
@@ -56,6 +59,10 @@ fn dispatch(dir: &Path, v: &Value, smoke: bool) -> Result<Value> {
             );
         }
         "startup" | "updates" | "security" | "promotions" => return sg::review(op),
+        "pause_calendar" => return sg::system::pause_calendar(),
+        "firewall" => return sg::firewall::inspect(true),
+        "review_system" => return sg::proposals::preview(&c, v),
+        "apply_system" => return sg::proposals::execute(&mut c, v),
         "audit" => return db::audit(&c),
         "pending" => return db::pending(&c),
         "open" => sg::system::open_panel(v["panel"].as_str().unwrap_or(""))?,

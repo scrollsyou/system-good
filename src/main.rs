@@ -2,6 +2,9 @@
 mod desktop;
 use system_good as sg;
 fn run() -> anyhow::Result<()> {
+    if std::env::args().nth(1).as_deref() == Some("--confirm-system") {
+        return sg::controls::confirm_admin(&std::env::args().nth(2).unwrap_or_default());
+    }
     let dir = sg::directory()?;
     match std::env::args().nth(1).as_deref() {
         Some("--record") => sg::capture::record(&dir, false),
@@ -13,11 +16,11 @@ fn run() -> anyhow::Result<()> {
 }
 fn main() {
     if let Err(e) = run() {
-        if std::env::args().len() == 1 {
+        if std::env::args().len() == 1
+            || std::env::args().nth(1).as_deref() == Some("--confirm-system")
+        {
             use windows_sys::Win32::UI::WindowsAndMessaging::*;
-            let msg: Vec<u16> = format!("无法打开应用，请检查是否已运行，或目录是否可写。\n{e}\0")
-                .encode_utf16()
-                .collect();
+            let msg: Vec<u16> = format!("未能完成操作。\n{e}\0").encode_utf16().collect();
             unsafe {
                 MessageBoxW(
                     std::ptr::null_mut(),

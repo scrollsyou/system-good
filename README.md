@@ -1,5 +1,18 @@
 <h1 align="center"><img src="docs/images/mark.svg" width="31" alt=""> System Good</h1>
 
+> [!IMPORTANT]
+> **Windows 控制功能正在测试，尚未发包。** 本分支支持按程序直接限网、关闭和恢复自启、写入和撤销自动更新策略。家庭版长期停更仍未验证。[查看实测结果、操作说明与限制](docs/windows-controls.md)
+>
+> [联网规则](docs/images/controls/firewall.png) · [自启管理](docs/images/controls/startup-controls.png) · [更新管理](docs/images/controls/update-policy.png)
+
+| 限制程序联网 | 关闭应用自启 | 核对更新策略 |
+| --- | --- | --- |
+| [![联网规则](docs/images/controls/firewall.png)](docs/images/controls/firewall.png) | [![自启管理](docs/images/controls/startup-controls.png)](docs/images/controls/startup-controls.png) | [![更新管理](docs/images/controls/update-policy.png)](docs/images/controls/update-policy.png) |
+
+## 已发布的 v0.1.0 观察版
+
+以下下载与介绍仅对应旧版，未包含上述新开关。
+
 <p align="center"><strong>哪个应用在后台上传？它什么时候联网，又是从哪里自启的？</strong></p>
 <p align="center">在 Windows 11 上按程序回看网络活动。默认静默记录，历史在本机保留 180 天。</p>
 

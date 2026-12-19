@@ -47,7 +47,7 @@ fn route(addr: IpAddr) -> &'static str {
         _ => "external",
     }
 }
-fn process(pid: u32) -> String {
+pub(crate) fn process(pid: u32) -> String {
     if pid == 4 {
         return "[System]".into();
     }

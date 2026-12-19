@@ -14,8 +14,10 @@ fn actual_stdio_session() {
     fs::copy(env!("CARGO_BIN_EXE_system-good-mcp"), &exe).unwrap();
     let mut c = db::open(&data).unwrap();
     let mut sample = db::Batch::new();
+    let private = dir.join("PRIVATE_PATH.exe");
+    fs::write(&private, b"test fixture").unwrap();
     sample.insert(
-        ("PRIVATE_PATH".into(), "external", "tcp"),
+        (private.to_string_lossy().into_owned(), "external", "tcp"),
         db::Count {
             tx: 4,
             ..Default::default()
@@ -69,12 +71,60 @@ fn actual_stdio_session() {
     let tools = tools["result"]["tools"].as_array().unwrap();
     assert!(tools.iter().any(|t| t["name"] == "usage_top"));
     assert!(!tools.iter().any(|t| t["name"] == "change_apply"));
+    assert!(tools.iter().any(|t| t["name"] == "system_plan"));
+    assert!(!tools.iter().any(|t| {
+        t["name"]
+            .as_str()
+            .is_some_and(|n| n.contains("apply") || n.contains("approve"))
+    }));
     let usage = request("usage_top", json!({"days":7}));
     assert_eq!(usage["result"]["structuredContent"]["rows"][0]["tx"], 4);
     assert_eq!(
         request("usage_series", json!({"days":8}))["result"]["isError"],
         true
     );
+    let app = usage["result"]["structuredContent"]["rows"][0]["id"]
+        .as_i64()
+        .unwrap();
+    let proposal = json!({"kind":"block","target":app.to_string()});
+    let request_id = |r: Value| r["result"]["structuredContent"]["plan"].as_i64().unwrap();
+    let first = request_id(request("system_plan", proposal.clone()));
+    assert!(
+        system_good::proposals::preview(&c, &json!({"id":first})).unwrap()["text"]
+            .as_str()
+            .unwrap()
+            .contains("PRIVATE_PATH")
+    );
+    assert!(db::decide(&mut c, first, true).is_err());
+    assert!(system_good::proposals::execute(&mut c, &json!({"id":first,"token":"wrong"})).is_err());
+    db::decide(&mut c, first, false).unwrap();
+    assert_eq!(
+        request("change_status", json!({"id":first}))["result"]["structuredContent"]["status"],
+        "rejected"
+    );
+    let expired = request_id(request("system_plan", proposal.clone()));
+    c.execute("UPDATE plan SET until=0 WHERE id=?", [expired])
+        .unwrap();
+    assert!(system_good::proposals::preview(&c, &json!({"id":expired})).is_err());
+    assert_eq!(
+        request(
+            "system_plan",
+            json!({"kind":"block","target":"PRIVATE_PATH.exe"})
+        )["result"]["isError"],
+        true
+    );
+    assert_eq!(
+        request(
+            "system_plan",
+            json!({"kind":"disable_start","target":"cmd.exe"})
+        )["result"]["isError"],
+        true
+    );
+    assert_eq!(
+        request("system_plan", json!({"kind":"shell"}))["result"]["isError"],
+        true
+    );
+    let stale = request_id(request("system_plan", proposal.clone()));
     let req = request("change_plan", json!({"key":"retention","value":30}));
     let plan = req["result"]["structuredContent"]["plan"].as_i64().unwrap();
     assert_eq!(db::get(&c, "retention").unwrap(), 180);
@@ -83,7 +133,13 @@ fn actual_stdio_session() {
         request("change_status", json!({"id":plan}))["result"]["structuredContent"]["status"],
         "applied"
     );
+    assert!(system_good::proposals::preview(&c, &json!({"id":stale})).is_err());
+    let revoked = request_id(request("system_plan", proposal.clone()));
+    c.execute("UPDATE access SET can_plan=0", []).unwrap();
+    assert_eq!(request("system_plan", proposal)["result"]["isError"], true);
+    assert!(system_good::proposals::preview(&c, &json!({"id":revoked})).is_err());
     db::revoke(&mut c).unwrap();
+    assert!(system_good::proposals::preview(&c, &json!({"id":revoked})).is_err());
     assert_eq!(
         request("settings_get", json!({}))["result"]["isError"],
         true

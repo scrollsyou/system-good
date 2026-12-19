@@ -14,7 +14,7 @@ const descriptions=[
  '管理静默记录、保留期限、后台运行与本地存储。'
 ];
 const icons=['M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z','M2 12h5l3-8 5 16 3-8h4','M3 4h18v16H3zM3 10h18M9 10v10','M12 2v10M6 5a9 9 0 1 0 12 0','M3 12h18M12 3a9 9 0 1 0 .1 0M12 3q-8 9 0 18 8-9 0-18','M4 10a8 8 0 1 1 1 7M4 4v6h6','M12 2 3 6v6q0 6 9 10 9-4 9-10V6zM8 12l3 3 5-6','M4 6h16v13H4zM12 6V2M9 11v3M15 11v3M2 10v5M22 10v5','M4 9a9 9 0 1 1 0 7M4 4v5h5M12 7v6l4 2','M3 6h18M3 12h18M3 18h18M7 4v4M15 10v4M10 16v4'];
-const names={agent_limit:'Agent 访问上限（天）',retention:'保留天数',enabled:'静默记录',background:'关闭窗口后继续记录',pause_goal:'长期暂停意向',interval:'写入间隔（秒）',pair:'创建授权 · 天数',revoke:'撤销授权',reject:'拒绝提案'};
+const names={agent_limit:'Agent 访问上限（天）',retention:'保留天数',enabled:'静默记录',background:'关闭窗口后继续记录',pause_goal:'暂停到期提醒',interval:'写入间隔（秒）',pair:'创建授权 · 天数',revoke:'撤销授权',reject:'拒绝提案'};
 const routes={external:'外部地址',lan:'局域网',loopback:'本机回环',unknown:'未知范围'};
 const modes={tcp_sample:'TCP 采样',etw:'ETW 收发量',unavailable:'无法采集'};
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -32,7 +32,7 @@ let sequence=0, jobs=new Map(), page=0, epoch=0, days=7, offset=0, data, config,
 function call(op,params={}){
  return new Promise((resolve,reject)=>{
  const n=++sequence;
- const timeout=setTimeout(()=>{jobs.delete(n);reject(Error('读取超时，请稍后刷新'))},20000);
+ const timeout=setTimeout(()=>{jobs.delete(n);reject(Error('读取超时，请稍后刷新'))},op==='apply_system'?180000:20000);
  jobs.set(n,{resolve,reject,timeout});
  window.ipc.postMessage(JSON.stringify({n,op,...params}));
  })
@@ -83,6 +83,10 @@ async function render(which=page){
  const latest=stats[0],source=modes[latest?.source]||'等待数据';
  html+='<div class="grid">'+metric('采集方式',source,latest?date(latest.last):'尚未写入',live()?'green':'')+metric('记录保留',config.retention+' 天','每 '+config.interval+' 秒写入一次','blue')+metric('历史库占用',bytes(state.size),'含尚未合并的日志')+'</div>';
  html+=hint(!config.enabled?'采集已暂停。历史数据仍可查询。':!live()?'未收到最近的有效记录。检查目录权限或重试采集。':latest.source==='etw'?'ETW 为进程收发估计量。回环可能是代理入口，避免与外部流量相加。':'当前只统计已建立的 TCP 连接快照。无法据此换算字节、连接次数，也可能漏掉短连接。',config.enabled&&live()&&latest.source==='etw');
+ if(config.pause_goal){
+ const pause=await call('pause_calendar').catch(()=>null);if(epoch!==id)return;
+ if(!pause||pause.state!=='paused'||!pause.review_date)html+=section('更新暂停提醒',row(pause?.state==='paused'?'请复核暂停时间':'请核对 Windows 更新状态',pause?.expiration?'系统记录的到期日为 '+date(pause.expiration):'当前无法确认暂停日期。',btn('查看更新','go:5')));
+ }
  html+=section('应用活动',list(raw.slice(0,7))+'<div class="line end">'+btn('全部历史 →','go:1')+'</div>',controls);
  html+=section('记录状态',row('静默模式','不会自动阻断新应用，也不会弹窗。',btn(config.enabled?'暂停记录':'恢复记录','toggle:enabled',true))+row('Agent 提案','操作前需本机确认。',btn(state.access.pending.length+' 项待处理','go:7'))+(!live()&&config.enabled?btn('重试采集','retry'):''));
  }else{
@@ -93,18 +97,31 @@ async function render(which=page){
  }else if(page===3){
  const s=await call('startup');if(epoch!==id)return;
  raw=s.rows;
- html+=section('已登记 '+raw.length+' 项','<div id="results">'+startupRows(raw)+'</div>','<input id="search" placeholder="筛选名称或类型">'+btn('打开启动应用','open:startup'));
- html+=hint('当前读取 Run、RunOnce、启动目录与自动服务。未覆盖计划任务及所有打包应用。无法读取的项可能缺失。');
+ const editable=raw.filter(r=>r.editable), paused=editable.filter(r=>!r.enabled);
+ html+='<div class="grid">'+metric('可管理',editable.length+' 项','按登录入口分别操作','blue')+metric('已关闭自启',paused.length+' 项','可恢复或重新启用','green')+metric('仅查看',(raw.length-editable.length)+' 项','含受保护程序和系统服务')+'</div>';
+ html+=section('自启入口','<div id="results">'+startupRows(raw)+'</div>','<input id="search" placeholder="搜索 WPS、vivo 或类型">'+btn('系统启动应用','open:startup'));
+ if(s.tasks_unreadable||s.services_unreadable||s.folders_unreadable)html+=hint('部分启动来源无法读取，请检查权限。');
+ html+=hint('Run 和启动目录会保留备份。计划任务开关影响该任务的全部触发器。服务仅支持已识别的 vivo 同步组件，关闭自启将改为手动。不会结束正在运行的程序。');
  }else if(page===4){
- html+=section('程序出站管理',row('未知程序 · 观察','包含以后安装的软件。记录器运行期间按进程识别。',badge('静默'))+row('直接联网限制','选择程序，按完整路径创建 Windows 出站规则。',btn('选择应用','go:2'))+row('Windows 高级防火墙','在系统中创建、停用或删除规则。',btn('打开防火墙','open:firewall',true)));
- html+=hint('预览版没有自动拦截和首次询问。原路径规则无法保证覆盖升级后的新路径、其他更新程序、代理转发或共享服务。');
- html+=section('核查顺序',row('1　确认进程','先核对主程序、Update 或 Updater 路径与厂商。不要限制远控、系统服务或代理。','')+row('2　建立出站规则','在高级防火墙选择出站规则 → 新建规则 → 程序 → 完整路径 → 阻止连接，核对适用网络。','')+row('3　核验与恢复','重新打开应用，验证联网和本地功能。发生异常时停用刚新建的规则。',''));
+ const f=await call('firewall');if(epoch!==id)return;
+ raw=f.rules;
+ const pickerHtml='<select id="process" aria-label="选择运行中的程序"><option value="">从正在运行的程序中选择…</option>'+f.processes.map(p=>'<option value="'+esc(p)+'">'+esc(p.split('\\').pop()+'　·　'+p)+'</option>').join('')+'</select>';
+ html+=section('阻止程序直接联网','<div class="program">'+pickerHtml+'<div class="line"><input id="exe" aria-label="程序完整路径" placeholder="或粘贴 EXE 的完整路径">'+btn('阻止联网','block',true)+'</div></div>',btn('历史应用','go:2'));
+ html+=hint(f.ready?'当前网络防火墙已开启。规则覆盖所有网络，包括局域网。系统、远控、代理及安全组件受保护。':'活动防火墙未开启或受组织策略限制。请先检查防护状态。',f.ready);
+ html+=section('已管理的出站规则 · '+raw.length,raw.length?raw.map((r,i)=>row(r.path.split('\\').pop()+'　·　'+(!r.exists?'程序已移动或卸载':r.configured?'已写入阻止规则':'规则已变更或停用'),r.path,btn('解除限制','unblock:'+i))).join(''):empty('还没有出站限制。新安装的软件默认只记录。'),btn('高级防火墙','open:firewall'));
+ html+=hint('规则按完整路径生效。应用换路径、独立更新器、本机代理和共享服务需要分别核对。请重新建立连接验证，解除限制只移除本应用的规则。');
  }else if(page===5){
- const u=await call('updates');
- const label={paused:'显示暂停',unknown:'待核实',resumed:'已恢复',expired:'已到期'}[u.state];
- html+=section('Windows 更新',row('注册表诊断', '诊断值可能滞后，请以系统设置为准。',badge(label))+row('功能更新',date(u.feature),'')+row('质量更新',date(u.quality),'')+row('长期暂停意向',config.pause_goal?'已记录目标，仅提示人工复核。':'未设置长期目标。',btn(config.pause_goal?'清除目标':'记录目标','toggle:pause_goal'))+row('建议复核',u.policy_key_present?'检测到策略项，请先核对组织管理状态。':u.review_date|| (u.suggested_date?'请在系统设置中选择不晚于 '+u.suggested_date+' 的日期。':'请核对系统日历。'),btn('打开 Windows 更新','open:updates',true)));
- html+=hint('Windows 单次暂停最长 35 天。此版本没有无人值守续期能力，记录目标不会暂停或恢复更新，也不保证停止检查。暂停质量更新会推迟安全修复。');
- html+=section('其他更新',row('独立更新进程','按程序核对第三方更新器。Microsoft Store 和 Defender 安全情报保持原状。',btn('查看程序','go:2')));
+ const u=await call('updates');if(epoch!==id)return;
+ const label={paused:'暂停中',unknown:'待核实',resumed:'已恢复',expired:'已到期'}[u.state];
+ const p=u.policy, managed={owned:'已写入关闭策略',available:'可配置',managed:'已存在管理策略',external:'已有外部设置',conflict:'检测到策略冲突'}[p.state];
+ const agent=({0:'未配置',1:'已禁用',2:'下载前通知',3:'安装前通知',4:'计划安装'})[u.agent_report?.level]||'无法读取';
+ const edition=({Core:'家庭版',CoreSingleLanguage:'家庭单语言版',CoreCountrySpecific:'家庭中文版',Professional:'专业版',Enterprise:'企业版',Education:'教育版'})[p.edition]||p.edition||'版本未知';
+ const toggle=p.state==='owned'?btn('恢复原配置','policy:restore_updates'):p.state==='available'?btn('写入关闭策略','policy:disable_updates',true):badge('仅查看');
+ html+=section('自动更新策略',row('请求关闭自动更新','策略保留至手动恢复。长期关闭可能推迟安全修复。',toggle)+row('NoAutoUpdate',managed+'　·　'+(p.value==null?'未配置':'值为 '+p.value),badge(edition))+row('Windows 更新代理反馈','旧版接口仅供参考，无法证明系统已停止检查。',badge(agent)));
+ const report=p.state==='owned'&&u.agent_report?.level!==1?'当前代理未报告禁用，请勿依赖此策略阻止更新。':p.edition?.startsWith('Core')?'家庭版实测未确认长期停更。':'此设置无法保证停止所有检查。';
+ html+=hint(report+' 保留手动更新入口，不修改更新服务、Defender 或已有暂停日期。');
+ html+=section('Windows 暂停日历',row('系统暂停状态','单次暂停最长 35 天，需在系统设置中调整。',badge(label))+row('功能更新到期',date(u.feature),'')+row('质量更新到期',date(u.quality),'')+row('到期前 7 天提醒','仅在运行概览中提示，无后台弹窗。',btn(config.pause_goal?'关闭提醒':'开启提醒','toggle:pause_goal'))+row('建议复核',u.policy_key_present?'请核对组织管理状态。':u.review_date|| (u.suggested_date?'建议在系统中选择不晚于 '+u.suggested_date+' 的日期。':'请核对系统日历。'),btn('打开 Windows 更新','open:updates')));
+ html+=section('第三方更新',row('独立更新程序','检查安装目录中的 Update、Updater 等独立程序。',btn('查看联网规则','go:4')));
  }else if(page===6){
  const prefs=await call('promotions');
  html+=section('Windows 安全中心','<div id="security">'+row('Defender 与防火墙','仅在点击检查时读取状态。',btn('检查状态','check',true))+'</div>',btn('打开安全中心','open:security'));
@@ -115,10 +132,10 @@ async function render(which=page){
  html+=section('访问限制',row('历史查询上限','同时受配对天数与保留时长限制。Agent 只能建议收紧上限。','<input type="number" min="1" max="180" id="cap" value="'+config.agent_limit+'"> 天 '+btn('保存','cap')));
  html+=section('本机 MCP · stdio',row(g?'已配对':'未开启',g?('可查 '+Math.min(g.days,config.agent_limit,config.retention)+' 天 · '+(g.plan?'允许提案':'只读')+' · 到期 '+date(g.until)):'一次仅授权一个客户端，30 天后过期。',g?btn('撤销授权','revoke'):'')+'<div class="line"><label>可查询天数<input type="number" id="scope" min="1" max="180" value="'+Math.min(7,config.retention)+'"></label><label><input type="checkbox" id="plan">允许提交提案</label><div class="grow"></div>'+btn(g?'替换配对':'生成客户端配置','pair',true)+'</div>');
  html+=hint('只向信任的客户端提供配置。客户端可能把脱敏汇总传给云端模型。配对密钥仅显示一次，请勿上传或分享。');
- html+=section('等待本机确认',a.pending.length?a.pending.map(p=>row(names[p.key]+'　'+config[p.key]+' → '+p.value,'截止 '+date(p.until),btn('拒绝','reject:'+p.id)+btn('复核','approve:'+p.id,true))).join(''):empty('没有待处理的提案'));
+ html+=section('等待本机确认',a.pending.length?a.pending.map(p=>row(p.key.startsWith('system.')?describe(p.key):names[p.key]+'　'+config[p.key]+' → '+p.value,'截止 '+date(p.until),btn('拒绝','reject:'+p.id)+btn('复核','approve:'+p.id,true))).join(''):empty('没有待处理的提案'));
  }else if(page===8){
  const history=await call('audit');
- html+=section('变更历史',table(['时间','来源','项目','原值','新值',''],history.map(r=>[date(r.utc),r.actor==='local'?'本机':'Agent + 本机',esc(names[r.key]||r.key),r.before??'—',r.after??'—',r.revision===config.revision?btn('恢复','undo:'+r.key+':'+r.before):''])));
+ html+=section('变更历史',table(['时间','来源','项目','原值','新值',''],history.map(r=>[date(r.utc),r.actor==='local'?'本机':'Agent + 本机',esc(describe(r.key)),r.before??'—',r.after??'—',r.revision===config.revision?btn('恢复','undo:'+r.key+':'+r.before):''])));
  }else{
  html+=section('静默记录',row('联网记录','暂停后不再写入新的网络活动。',btn(config.enabled?'暂停记录':'恢复记录','toggle:enabled'))+
  row('关闭窗口后继续记录','仅在本次登录期间有效。再次打开窗口可以停止记录。',btn(config.background?'已开启 · 关闭':'开启','toggle:background'))+
@@ -128,6 +145,7 @@ async function render(which=page){
  }
  if(epoch!==id)return;
  article.innerHTML=html;
+ if($('#process'))$('#process').onchange=e=>{$('#exe').value=e.target.value};
  if($('#period'))$('#period').onchange=e=>{days=Number(e.target.value);offset=0;render().catch(fail)};
  if($('#interval'))$('#interval').onchange=e=>{const i=Number(e.target.value);e.target.value=config.interval;change('interval',i)};
  if($('#search'))$('#search').oninput=e=>{
@@ -135,7 +153,32 @@ async function render(which=page){
  $('#results').innerHTML=page===3?startupRows(subset):list(subset)
  }
 }
-function startupRows(rows){return table(['名称','来源','范围'],rows.map(r=>[esc(r.name),esc(r.kind),esc(r.scope)]))}
+function startupRows(rows){
+ return table(['名称','来源','范围','自启状态','操作'],rows.map(r=>[
+ '<span title="'+esc(r.name)+'">'+esc(r.name)+'</span>',esc(r.kind),esc(r.scope),r.enabled?(r.kind==='服务'?'自动':'已登记'):(r.kind==='服务'?'手动':'已关闭'),r.editable?btn(r.enabled?'关闭自启':'启用自启','startup:'+r.id):badge('只读')
+ ]))
+}
+const opNames={block:'阻止直接联网',unblock:'解除联网限制',disable_start:'关闭自启',enable_start:'启用自启',disable_updates:'关闭自动更新',restore_updates:'恢复更新配置'};
+function describe(key){
+ if(!key.startsWith('system.'))return names[key]||key;
+ const [,op,failed]=key.split('.');
+ return (opNames[op]||op)+(failed?' · 未完成':'')
+}
+let modifying=false;
+async function control(action,id){
+ if(modifying)throw Error('上一项操作还未完成');
+ const req=id?{id}:{action};
+ const info=await call('review_system',req);
+ ask((id?'Agent 提案 · ':'')+opNames[info.key],info.text+(info.machine?'\n\n此操作可能需要管理员确认。':''),async()=>{
+ if(modifying)return;
+ modifying=true;
+ try{
+ await call('apply_system',{...req,token:info.token});
+ await render(id?7:['block','unblock'].includes(info.key)?4:page);
+ toast(({block:'出站规则已写入并回读，请重新连接验证',unblock:'本应用的阻止规则已移除',disable_updates:'关闭策略已写入，系统是否采纳仍待验证',restore_updates:'自动更新配置已恢复'})[info.key]||'启动设置已更改并回读')
+ }finally{modifying=false}
+ })
+}
 function change(key,value,plan=null){
  const revision=config.revision;
  let detail=names[key]+'　'+config[key]+' → '+value;
@@ -147,7 +190,7 @@ function change(key,value,plan=null){
  if(!Number.isInteger(value)||value<1||value>730)throw Error('请输入 1 至 730 之间的整数');
  if(value<config.retention)detail+='\n\n过期记录将立即删除，无法恢复。'
  }
- if(key==='pause_goal')detail+='\n\n仅记录或清除意向。实际暂停与恢复都需要在 Windows 设置操作。';
+ if(key==='pause_goal')detail+='\n\n仅控制概览中的到期提醒。实际暂停与恢复请在 Windows 设置中操作。';
  if(key==='background')detail+='\n\n关闭窗口后可继续采集。此操作不会添加开机自启。';
  if(key==='enabled')detail+='\n\n停止采集会留下历史空档，已收集的记录仍保留。';
  if(config[key]===value&&!plan){toast('配置未变化');return}
@@ -159,6 +202,14 @@ function change(key,value,plan=null){
 async function action(s){
  const [act,arg,v]=s.split(':'),i=Number(arg);
  if(act==='go')return render(i);
+ if(act==='startup'){const r=raw.find(r=>r.id===arg&&r.editable);if(!r)throw Error('自启项已变化');return control({kind:r.enabled?'disable_start':'enable_start',target:arg})}
+ if(act==='policy')return control({kind:arg});
+ if(act==='block'){
+ const target=arg?raw.find(r=>r.id===i)?.path:$('#exe').value.trim().replace(/^"(.*)"$/,'$1');
+ if(!target)throw Error('请先选择程序或输入完整路径');
+ return control({kind:'block',target})
+ }
+ if(act==='unblock')return control({kind:'unblock',target:raw[i].path});
  if(act==='open')return call('open',{panel:arg});
  if(act==='toggle')return change(arg,1-config[arg]);
  if(act==='save')return change('retention',Number($('#days').value));
@@ -170,7 +221,7 @@ async function action(s){
  const series=await call('usage',{days,app:i,series:true});
  if(id!==epoch)return;
  article.innerHTML='<div class="line">'+btn('← 返回','back')+'<h1>'+esc(r.app)+'</h1></div>'+
- section('可执行文件','<code>'+esc(r.path)+'</code><p>本行最近观测于 '+date(r.last)+'</p>',btn('查看限网步骤','go:4'))+
+ section('可执行文件','<code>'+esc(r.path)+'</code><p>本行最近观测于 '+date(r.last)+'</p>',btn('阻止联网','block:'+r.id,true)+btn('管理规则','go:4'))+
  section('最近分时明细',list(series.rows,true)+(series.more?hint('仅显示前 100 条，请缩小时间范围或使用 MCP 分页。'):''));
  $('main').scrollTop=0;return
  }
@@ -183,7 +234,7 @@ async function action(s){
  ask('复制到受信任的 MCP 客户端','该配置包含密钥，仅显示一次。请勿发到聊天或提交到仓库。',null,JSON.stringify(cfg,null,2))
  })
  }
- if(act==='approve'){const p=data.access.pending.find(x=>x.id===i);return change(p.key,p.value,p)}
+ if(act==='approve'){const p=data.access.pending.find(x=>x.id===i);return p.key.startsWith('system.')?control(null,p.id):change(p.key,p.value,p)}
  if(act==='reject'){await call('decide',{id:i,approve:false});return render()}
  if(act==='check'){
  const el=$('#security');el.innerHTML=empty('正在读取 Windows 防护状态…');
@@ -205,7 +256,21 @@ window.addEventListener('error',e=>fail(e.error||e.message));
  await render();
  if(smoke){
  const tested=[];
- for(let i=0;i<pages.length;i++){await render(i);if($('h1').textContent!==pages[i]||!$('section'))throw Error('page '+i);tested.push(i)}
+ for(let i=0;i<pages.length;i++){await render(i);if($('h1').textContent!==pages[i]||!$('section'))throw Error('page '+i);if(i===3&&!$('#results'))throw Error('startup controls');
+ if(i===4&&(!$('#exe')||!$('#process')||!$('[data-act="block"]')))throw Error('firewall controls');
+ if(i===5&&!article.textContent.includes('NoAutoUpdate'))throw Error('policy controls');
+ if(i===3&&raw.some(r=>r.editable)){
+ const target=raw.find(r=>r.editable);
+ await action('startup:'+target.id);
+ if(!modal.open||!$('#detail').textContent.includes(target.name))throw Error('startup review');
+ modal.close();
+ }
+ if(i===5&&$('[data-act="policy:disable_updates"]')){
+ await action('policy:disable_updates');
+ if(!modal.open||!$('#detail').textContent.includes('安全修复'))throw Error('policy review');
+ modal.close();
+ }
+ tested.push(i)}
  window.ipc.postMessage(JSON.stringify({op:'result',ok:true,pages:tested.length}))
  }else{
  setInterval(()=>{if(page===0&&$('#period')&&!document.hidden&&!modal.open)render().catch(fail)},15000);

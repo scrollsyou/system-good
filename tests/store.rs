@@ -157,3 +157,79 @@ fn pagination_and_disabled_role() {
     );
     assert!(usage(&c, 7, false, 0, false, -1).is_err());
 }
+#[test]
+fn desktop_paging_search_and_detail() {
+    let mut c = db();
+    let mut batch = Batch::new();
+    for i in 0..137 {
+        batch.insert(
+            (format!(r"D:\应用\A{i:03}.EXE"), "external", "tcp"),
+            Count {
+                samples: 1,
+                ..Default::default()
+            },
+        );
+    }
+    flush(&mut c, now(), &batch, "tcp_sample", 0).unwrap();
+    let query = |offset, search: &str| {
+        usage_window(
+            &c,
+            7,
+            true,
+            0,
+            false,
+            Window {
+                offset,
+                limit: 8,
+                search,
+            },
+        )
+        .unwrap()
+    };
+    assert_eq!(query(0, "")["total"], 137);
+    assert_eq!(query(136, "")["rows"].as_array().unwrap().len(), 1);
+    assert_eq!(query(0, "a136.exe")["rows"][0]["app"], "A136.EXE");
+    assert_eq!(query(0, "%")["total"], 0);
+    assert_eq!(query(0, "应用")["total"], 137);
+    assert!(
+        usage_window(
+            &c,
+            7,
+            true,
+            0,
+            false,
+            Window {
+                offset: 0,
+                limit: 0,
+                search: ""
+            }
+        )
+        .is_err()
+    );
+    for i in 0..130 {
+        insert(&mut c, now() - 3600 * i, 1);
+    }
+    let id = c
+        .query_row(
+            r"SELECT id FROM app WHERE path='D:\Demo\demo.exe'",
+            [],
+            |r| r.get::<_, i64>(0),
+        )
+        .unwrap();
+    let page = usage_window(
+        &c,
+        7,
+        true,
+        id,
+        true,
+        Window {
+            offset: 120,
+            limit: 8,
+            search: "",
+        },
+    )
+    .unwrap();
+    assert_eq!(page["total"], 130);
+    assert_eq!(page["rows"].as_array().unwrap().len(), 8);
+    assert_eq!(page["more"], true);
+}

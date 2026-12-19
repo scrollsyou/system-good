@@ -2,6 +2,7 @@ pub mod capture;
 pub mod controls;
 pub mod db;
 pub mod firewall;
+mod identity;
 pub mod mcp;
 pub mod policy;
 pub mod proposals;

@@ -84,25 +84,67 @@ pub fn usage(
     series: bool,
     page: i64,
 ) -> Result<Value> {
+    ensure!((0..=1000).contains(&page), "查询超出范围");
+    usage_window(
+        c,
+        days,
+        local,
+        app,
+        series,
+        Window {
+            offset: page * 100,
+            limit: 100,
+            search: "",
+        },
+    )
+}
+pub struct Window<'a> {
+    pub offset: i64,
+    pub limit: i64,
+    pub search: &'a str,
+}
+pub fn usage_window(
+    c: &Connection,
+    days: i64,
+    local: bool,
+    app: i64,
+    series: bool,
+    window: Window<'_>,
+) -> Result<Value> {
+    let Window {
+        offset,
+        limit,
+        search,
+    } = window;
     ensure!(
-        (1..=730).contains(&days) && (0..=1000).contains(&page) && app >= 0,
+        (1..=730).contains(&days)
+            && (0..=2_000_000).contains(&offset)
+            && app >= 0
+            && (1..=100).contains(&limit)
+            && search.len() <= 512,
         "查询超出范围"
     );
     let days = days.min(get(c, "retention")?);
     let from = cutoff(days, now());
     let mut q=c.prepare("SELECT a.id,a.path,route,protocol,sum(tx),sum(rx),sum(opens),sum(samples),max(last),
- CASE WHEN ?1 THEN bucket ELSE 0 END AS stamp,CASE WHEN ?1 THEN period ELSE 0 END AS grain
- FROM activity JOIN app a ON a.id=activity.app WHERE bucket>=?2 AND (?3=0 OR a.id=?3)
- GROUP BY a.id,route,protocol,stamp,grain ORDER BY stamp DESC,sum(rx)+sum(tx) DESC,sum(samples) DESC,a.id,route,protocol LIMIT 101 OFFSET ?4")?;
-    let mut rows=q.query_map(params![series,from,app,page*100],|r|{
+ CASE WHEN ?1 THEN bucket ELSE 0 END AS stamp,CASE WHEN ?1 THEN period ELSE 0 END AS grain, count(*) OVER ()
+ FROM activity JOIN app a ON a.id=activity.app WHERE bucket>=?2 AND (?3=0 OR a.id=?3) AND (?5='' OR instr(lower(a.path),lower(?5))>0)
+ GROUP BY a.id,route,protocol,stamp,grain ORDER BY stamp DESC,sum(rx)+sum(tx) DESC,sum(samples) DESC,a.id,route,protocol LIMIT ?6 OFFSET ?4")?;
+    let mut total = 0i64;
+    let rows=q.query_map(params![series,from,app,offset,search,limit],|r|{
+ total=r.get(11)?;
  let id=r.get::<_,i64>(0)?;
  let mut row=json!({"id":id,"app":format!("app-{id}"),"route":r.get::<_,String>(2)?,"protocol":r.get::<_,String>(3)?,"tx":r.get::<_,i64>(4)?,"rx":r.get::<_,i64>(5)?,"opens":r.get::<_,i64>(6)?,"samples":r.get::<_,i64>(7)?,"last":r.get::<_,i64>(8)?,"utc":r.get::<_,i64>(9)?,"period":r.get::<_,i64>(10)?});
- if local {let path=r.get::<_,String>(1)?;row["app"]=json!(path.rsplit('\\').next()); row["path"]=json!(path);}
+ let path=r.get::<_,String>(1)?;
+ row["attributed"]=json!(!path.starts_with('['));
+ if local {row["app"]=json!(path.rsplit('\\').next()); row["path"]=json!(path);}
  Ok(row)
  })?.collect::<rusqlite::Result<Vec<_>>>()?;
-    let more = rows.len() > 100;
-    rows.truncate(100);
-    Ok(json!({"days":days,"rows":rows,"more":more,"page":page}))
+    let mut result = json!({"days":days,"rows":rows,"more":total>offset+limit,"page":offset/limit});
+    if local {
+        result["total"] = json!(total);
+    }
+    Ok(result)
 }
 pub fn health(c: &Connection, days: i64) -> Result<Value> {
     let from = cutoff(days.min(get(c, "retention")?), now());

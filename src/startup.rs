@@ -29,8 +29,11 @@ enum Source {
         from: PathBuf,
         to: PathBuf,
     },
-    Sync,
-    Locked,
+    Service {
+        command: String,
+        impact: &'static str,
+    },
+    Locked(&'static str),
 }
 struct Item {
     name: String,
@@ -69,10 +72,15 @@ impl Item {
         }
     }
     fn editable(&self) -> bool {
-        !matches!(self.src, Source::Locked)
+        !matches!(self.src, Source::Locked(_))
     }
     fn row(&self) -> Value {
-        json!({"name":self.name,"kind":self.kind,"scope":self.scope(),"enabled":self.enabled,"id":self.id,"editable":self.editable()})
+        let reason = match &self.src {
+            Source::Locked(reason) => *reason,
+            Source::Service { impact, .. } => *impact,
+            _ => "",
+        };
+        json!({"reason":reason,"name":self.name,"kind":self.kind,"scope":self.scope(),"enabled":self.enabled,"id":self.id,"editable":self.editable()})
     }
 }
 fn root(machine: bool) -> RegKey {
@@ -115,7 +123,13 @@ fn run_rows(h: &RegKey, machine: bool, out: &mut Vec<Item>) {
                         value: raw,
                     }
                 } else {
-                    Source::Locked
+                    Source::Locked(if kind == "RunOnce" {
+                        "一次性启动项可能用于完成安装或系统维护。"
+                    } else if protected(&name) || protected(&raw.to_string()) {
+                        "检测到受保护的程序名或启动命令。"
+                    } else {
+                        "启动项名称或注册表值类型无法安全恢复。"
+                    })
                 };
                 out.push(Item::new(name, kind, machine, enabled, &signature, src));
             }
@@ -194,7 +208,11 @@ fn task_item(t: IRegisteredTask) -> Result<Option<Item>> {
         let src = if writable {
             Source::Task(t)
         } else {
-            Source::Locked
+            Source::Locked(if n != 1 {
+                "计划任务有多个操作或无独立程序，不能单独开关。"
+            } else {
+                "任务涉及受保护组件，或无法核实独立的本地 EXE 路径。"
+            })
         };
         Ok(Some(Item::new(
             name,
@@ -313,7 +331,7 @@ fn files(dir: &Path, machine: bool, out: &mut Vec<Item>) -> Result<()> {
                     to: to.join(&name),
                 }
             } else {
-                Source::Locked
+                Source::Locked("启动文件受保护，或快捷方式无法解析为可管理的 EXE。")
             };
             out.push(Item::new(name, "启动目录", machine, enabled, &sig, src));
         }
@@ -338,7 +356,121 @@ fn move_file(from: &Path, to: &Path) -> Result<()> {
     Ok(())
 }
 
-const SYNC: &str = "vivoSyncService";
+fn ordinary(name: &str, image: &str) -> Option<&'static str> {
+    let lower = image.to_lowercase();
+    let file = lower
+        .strip_prefix('"')
+        .and_then(|s| s.split_once('"').map(|x| x.0))
+        .unwrap_or(&lower);
+    if !Path::new(file).is_absolute()
+        || file.starts_with('\\')
+        || file.contains("..")
+        || protected(name)
+        || protected(image)
+    {
+        return None;
+    }
+    match name {
+        "vivoSyncService" if file.ends_with(r"\pcsuite\syncservice\vivosyncservice.exe") => {
+            Some("可能影响 vivo 文件同步。")
+        }
+        "vivoesService" if file.ends_with(r"\pcsuite\vivoesservice\x64\vivoesservice_x64.exe") => {
+            Some("可能影响 vivo 设备连接及协同功能。")
+        }
+        "Everything" if file.ends_with(r"\everything\everything.exe") => {
+            Some("可能影响本机索引、文件搜索及使用它的应用。")
+        }
+        _ => None,
+    }
+}
+fn reason(name: &str, image: &str, ty: u32, delayed: bool) -> &'static str {
+    let value = format!("{name} {image}").to_lowercase();
+    if [
+        "rustdesk",
+        "mstsc",
+        "remote",
+        "todesk",
+        "sunlogin",
+        "anydesk",
+        "termservice",
+        "teamviewer",
+        "umrdp",
+        "sessionenv",
+    ]
+    .iter()
+    .any(|n| value.contains(n))
+    {
+        "远程访问组件。更改启动方式可能导致无法重新连接。"
+    } else if [
+        "codex", "openai", "chatgpt", "clash", "vpn", "proxy", "mihomo", "sangfor",
+    ]
+    .iter()
+    .any(|n| value.contains(n))
+    {
+        "管理工具、代理或 VPN 组件。更改可能中断管理或网络连接。"
+    } else if [
+        "defender",
+        "windefend",
+        "msmpeng",
+        "securityhealth",
+        "mdcoresvc",
+        "mpssvc",
+        "antivirus",
+        "bfe",
+    ]
+    .iter()
+    .any(|n| value.contains(n))
+    {
+        "系统防护或安全服务，保持原启动方式。"
+    } else if value.contains("googleupdater") || value.contains("edgeupdate") {
+        "浏览器更新服务会提供安全修复。此版本不改它的启动方式。"
+    } else if value.contains(r"\windows\")
+        || value.contains("%systemroot%")
+        || value.contains(r"\windowsapps\")
+        || value.contains("wslservice")
+    {
+        "Windows 系统或托管组件，修改可能影响系统功能。"
+    } else if ty != 16 {
+        "共享进程或特殊类型服务，不能确认修改只影响一个应用。"
+    } else if delayed {
+        "延迟自动启动服务。暂不支持完整恢复延迟设置。"
+    } else {
+        "本版本尚未核实该服务的用途与恢复方式。可在 Windows 服务管理器中查看属性和依赖关系。"
+    }
+}
+struct ServiceHandle(SC_HANDLE);
+impl Drop for ServiceHandle {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = CloseServiceHandle(self.0);
+        }
+    }
+}
+fn open_independent(name: &str, rights: u32) -> Result<ServiceHandle> {
+    let n = HSTRING::from(name);
+    unsafe {
+        let mgr = ServiceHandle(OpenSCManagerW(
+            PCWSTR::null(),
+            PCWSTR::null(),
+            SC_MANAGER_CONNECT,
+        )?);
+        let svc = ServiceHandle(OpenServiceW(
+            mgr.0,
+            PCWSTR(n.as_ptr()),
+            rights | SERVICE_ENUMERATE_DEPENDENTS,
+        )?);
+        let mut bytes = 0;
+        let mut count = 0;
+        ensure!(
+            EnumDependentServicesW(svc.0, SERVICE_STATE_ALL, None, 0, &mut bytes, &mut count)
+                .is_ok()
+                && count == 0
+                && bytes == 0,
+            "存在依赖服务，或当前权限无法核实依赖关系"
+        );
+        Ok(svc)
+    }
+}
 fn services(out: &mut Vec<Item>) -> Result<()> {
     let parent = root(true).open_subkey(r"SYSTEM\CurrentControlSet\Services")?;
     for name in parent.enum_keys().flatten() {
@@ -347,7 +479,14 @@ fn services(out: &mut Vec<Item>) -> Result<()> {
         };
         let auto = match s.get_value::<u32, _>("Start") {
             Ok(2) => true,
-            Ok(3) if name == SYNC => false,
+            Ok(3)
+                if matches!(
+                    name.as_str(),
+                    "vivoSyncService" | "vivoesService" | "Everything"
+                ) =>
+            {
+                false
+            }
             _ => continue,
         };
         let ty = s.get_value::<u32, _>("Type").unwrap_or_default();
@@ -355,43 +494,34 @@ fn services(out: &mut Vec<Item>) -> Result<()> {
             continue;
         }
         let image = s.get_value::<String, _>("ImagePath").unwrap_or_default();
-        // Services are read-only except a known, independent sync component.
-        let editable = name == SYNC
+        let delayed = s
+            .get_value::<u32, _>("DelayedAutoStart")
+            .unwrap_or_default()
+            != 0;
+        let src = if let Some(impact) = ordinary(&name, &image)
             && ty == 16
-            && !protected(&image)
-            && image
-                .trim_matches('"')
-                .to_lowercase()
-                .ends_with(r"\pcsuite\syncservice\vivosyncservice.exe")
-            && s.get_value::<u32, _>("DelayedAutoStart")
-                .unwrap_or_default()
-                == 0;
-        let src = if editable {
-            Source::Sync
+            && !delayed
+        {
+            if open_independent(&name, SERVICE_QUERY_CONFIG).is_ok() {
+                Source::Service {
+                    command: image.clone(),
+                    impact,
+                }
+            } else {
+                Source::Locked("存在依赖此组件的服务，或权限不足以核实依赖关系。")
+            }
         } else {
-            Source::Locked
+            Source::Locked(reason(&name, &image, ty, delayed))
         };
         out.push(Item::new(name, "服务", true, auto, &image, src));
     }
     Ok(())
 }
-fn sync_service(enable: bool) -> Result<()> {
-    struct Handle(SC_HANDLE);
-    impl Drop for Handle {
-        fn drop(&mut self) {
-            unsafe {
-                let _ = CloseServiceHandle(self.0);
-            }
-        }
-    }
+fn service_start(name: &str, image: &str, enable: bool) -> Result<()> {
+    ensure!(ordinary(name, image).is_some(), "服务不支持更改");
+    let svc = open_independent(name, SERVICE_CHANGE_CONFIG | SERVICE_QUERY_CONFIG)?;
     unsafe {
         let null = PCWSTR::null();
-        let mgr = Handle(OpenSCManagerW(null, null, SC_MANAGER_CONNECT)?);
-        let svc = Handle(OpenServiceW(
-            mgr.0,
-            windows::core::w!("vivoSyncService"),
-            SERVICE_CHANGE_CONFIG | SERVICE_QUERY_CONFIG,
-        )?);
         let query = || -> Result<_> {
             let mut buf = [0usize; 1024];
             let raw = buf.as_mut_ptr().cast::<QUERY_SERVICE_CONFIGW>();
@@ -402,6 +532,10 @@ fn sync_service(enable: bool) -> Result<()> {
                 std::mem::size_of_val(&buf) as u32,
                 &mut needed,
             )?;
+            ensure!(
+                (*raw).dwServiceType.0 == 16 && (*raw).lpBinaryPathName.to_string()? == image,
+                "服务类型或命令已变化，请刷新"
+            );
             Ok((*raw).dwStartType)
         };
         let next = if enable {
@@ -472,7 +606,7 @@ fn find(id: &str, enable: bool) -> Result<Item> {
 pub(crate) fn review(id: &str, enable: bool) -> Result<(String, bool)> {
     com(|| {
         let x = find(id, enable)?;
-        let how = if matches!(x.src, Source::Sync) {
+        let how = if matches!(x.src, Source::Service { .. }) {
             if enable {
                 "服务将改为自动启动。"
             } else {
@@ -492,7 +626,11 @@ pub(crate) fn review(id: &str, enable: bool) -> Result<(String, bool)> {
                 x.scope(),
                 x.kind,
                 x.name,
-                how
+                if let Source::Service { impact, .. } = &x.src {
+                    format!("{how}\n{impact}")
+                } else {
+                    how.into()
+                }
             ),
             x.machine,
         ))
@@ -512,8 +650,8 @@ pub(crate) fn apply(id: &str, enable: bool) -> Result<()> {
                 ensure!(t.Enabled()?.as_bool() == enable, "任务状态回读不符");
                 Ok(())
             },
-            Source::Sync => sync_service(enable),
-            Source::Locked => anyhow::bail!("受保护"),
+            Source::Service { command, .. } => service_start(&x.name, &command, enable),
+            Source::Locked(_) => anyhow::bail!("受保护"),
         }
     })
 }
@@ -521,6 +659,49 @@ pub(crate) fn apply(id: &str, enable: bool) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    #[ignore = "Reads local Windows service states and previews supported actions, no changes"]
+    fn inspect_service_choices() -> Result<()> {
+        let mut rows = vec![];
+        services(&mut rows)?;
+        for item in &rows {
+            if item.editable() {
+                assert!(matches!(item.src, Source::Service { .. }));
+                assert!(matches!(
+                    item.name.as_str(),
+                    "Everything" | "vivoSyncService" | "vivoesService"
+                ));
+                let text = review(&item.id, !item.enabled)?.0;
+                assert!(text.contains(&item.name) && text.contains("可能影响"));
+                println!("{} action reviewed, auto={}", item.name, item.enabled);
+            } else {
+                ensure!(!item.row()["reason"].as_str().unwrap_or_default().is_empty());
+            }
+        }
+        println!(
+            "{} services checked, {} eligible",
+            rows.len(),
+            rows.iter().filter(|s| s.editable()).count()
+        );
+        Ok(())
+    }
+    #[test]
+    fn only_known_independent_services() {
+        assert!(ordinary("Everything", r#""D:\Apps\Everything\Everything.exe" -svc"#).is_some());
+        assert!(
+            ordinary(
+                "vivoesService",
+                r"D:\Apps\pcsuite\vivoesService\x64\vivoesService_x64.exe"
+            )
+            .is_some()
+        );
+        for name in ["RustDesk", "Clash", "Codex", "WinDefend", "other"] {
+            assert!(ordinary(name, r"D:\Apps\Everything\Everything.exe").is_none());
+            assert!(!reason(name, "", 16, false).is_empty());
+        }
+        assert!(ordinary("Everything", r"C:\Windows\Everything\Everything.exe").is_none());
+        assert!(ordinary("Everything", r"C:\app\other.exe").is_none());
+    }
     #[test]
     fn reversible_run_and_conflict() {
         let h = crate::policy::hive();

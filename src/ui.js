@@ -3,9 +3,9 @@ const smoke=__SMOKE__, $=s=>document.querySelector(s), article=$('article');
 const pages=['运行概览','联网历史','应用管理','自启管理','联网规则','更新管理','安全与推荐','Agent 接入','操作记录','设置中心'];
 const descriptions=[
  '查看本机应用的网络活动与记录质量。数据仅保存在当前电脑。',
- '按应用、网络范围和协议汇总。时间分桶使用 UTC，最近 7 天保留小时明细。',
+ '点击程序看路径和分时明细。未归属流量无法直接限网，可在详情中重新选择程序。',
  '检查曾联网的程序和独立更新进程。不同安装路径分别统计。',
- '查看登记入口和自动服务。登记不代表实际运行，操作前请保留远程访问和安全服务。',
+ '服务可在自动与手动之间切换，不会结束当前进程。只读项目可查看保护原因。',
  '新软件默认只观察。Windows 高级防火墙可按程序路径限制直接出站。',
  '分别查看功能更新和质量更新的到期时间。读取状态不会发起在线检查。',
  '按需检查系统防护状态，核对 Windows 推荐和通知偏好。',
@@ -60,7 +60,87 @@ function picker(){
  const choices=[...new Set([1,7,30,90,180,config.retention])].filter(i=>i<=config.retention).sort((a,b)=>a-b);
  return '<select id="period" aria-label="统计范围">'+choices.map(i=>'<option value="'+i+'" '+(i===days?'selected':'')+'>'+(i===1?'今天（UTC）':'近 '+i+' 天')+'</option>').join('')+'</select>'
 }
-function navPages(r){return '<div class="line end">'+(offset?btn('上一页','prev'):'')+badge('第 '+(1+offset)+' 页')+(r.more?btn('下一页','next'):'')+'</div>'}
+
+let pane=null,detail=null,detailOffset=0,term='',scope='all',pendingSearch,resizeTimer,renderSerial=0;
+const searchBox=label=>'<input id="search" type="search" maxlength="120" autocomplete="off" placeholder="'+esc(label)+'" aria-label="'+esc(label)+'" value="'+esc(term)+'">';
+const slot='<div id="results"></div>';
+const isUnknown=r=>r.path?.startsWith('[未归属');
+const pos=()=>detail?detailOffset:offset;
+function setPos(n){if(detail)detailOffset=n;else offset=n}
+function pager(n,limit,total){
+ if(!total)return '';
+ const last=Math.ceil(total/limit),current=Math.floor(n/limit)+1;
+ const key=(label,k,disabled)=>'<button '+(disabled?'disabled':'')+' data-act="turn:'+k+'">'+label+'</button>';
+ let links='';
+ const items=new Set([1,current-1,current,current+1,last].filter(x=>x>0&&x<=last));
+ let prev=0;
+ for(const x of [...items].sort((a,b)=>a-b)){
+ if(x>prev+1)links+='<span>…</span>';
+ links+=x===current?'<strong aria-current="page">'+x+'</strong>':key(x,x,false);prev=x
+ }
+ return '<div class="pager"><span class="summary">'+(n+1)+'–'+Math.min(total,n+limit)+' / '+total+' 条</span><div class="grow"></div>'+
+ (last>1?key('上一页',current-1,current===1)+'<div class="indexes">'+links+'</div><span class="compact">'+current+' / '+last+'</span>'+key('下一页',current+1,current===last):'')+'</div>'
+}
+function capacity(p,container){
+ const main=$('main');
+ const top=container.getBoundingClientRect().top+main.scrollTop;
+ const available=window.innerHeight-top;
+ const reserve=(p.cards?0:46)+50+38+(p.extra||0);
+ return Math.max(1,Math.min(40,Math.floor((available-reserve)/(p.cards?66:38))))
+}
+async function fill(){
+ const el=$('#results'),p=pane;
+ if(!p||!el)return;
+ const serial=++renderSerial;
+ let limit=capacity(p,el),at=Math.floor(pos()/limit)*limit;
+ let rows,total;
+ if(p.remote){
+ const q={days,offset:at,limit,search:detail?'':term.trim(),app:detail?.id||0,series:!!detail};
+ const r=await call('usage',q);
+ if(serial!==renderSerial||pane!==p||el!==$('#results'))return;
+ rows=r.rows;total=r.total??rows.length;
+ if(!rows.length&&at){setPos(0);return fill()}
+ if(!detail)raw=rows;
+ }else{
+ const q=term.trim().toLowerCase();
+ const all=p.source.filter(r=>(!q||[r.app,r.path,r.name,r.kind,r.scope,r.reason].join(' ').toLowerCase().includes(q))&&(!p.filter||p.filter(r)));
+ total=all.length;
+ at=Math.min(at,Math.max(0,Math.floor((total-1)/limit)*limit));
+ rows=all.slice(at,at+limit)
+ }
+ setPos(at);p.limit=limit;p.total=total;
+ el.innerHTML=(rows.length?p.view(rows):empty(term||scope!=='all'?'没有匹配项，请调整筛选条件。':p.none||'当前范围暂无记录'))+pager(at,limit,total);
+}
+function bindFilters(){
+ const search=$('#search');
+ if(search)search.oninput=e=>{
+ term=e.target.value;setPos(0);clearTimeout(pendingSearch);
+ ++renderSerial;
+ pendingSearch=setTimeout(()=>fill().catch(fail),pane?.remote?180:0)
+ };
+ const select=$('#scopeFilter');
+ if(select){select.value=scope;select.onchange=()=>{scope=select.value;setPos(0);fill().catch(fail)}}
+}
+window.addEventListener('resize',()=>{
+ clearTimeout(resizeTimer);
+ resizeTimer=setTimeout(()=>{if(pane)fill().catch(fail)},100)
+});
+function activityDetails(r){
+ const unknown=isUnknown(r);
+ const system=r.path==='[System]';
+ const info=unknown?'未取得可信的程序路径。这组记录可能来自多个短进程、受限程序或系统流量，不能合并拦截。重新打开目标应用，选择正在运行的 EXE，核对路径后再配规则。':system?'这是系统汇总流量。为避免影响系统和远程连接，不能按此项创建规则。':r.path;
+ const controls=unknown?btn('从运行进程选择','chooseProcess',true):system?btn('管理规则','go:4'):btn('阻止联网','block:'+r.id,true)+btn('管理规则','go:4');
+ return '<div class="line detailTitle">'+btn('← 返回','back')+'<h1>'+esc(r.app)+'</h1></div>'+
+ section(unknown?'为什么无法直接配规则？':system?'系统进程':'可执行文件','<p class="exePath" title="'+esc(info)+'">'+esc(info)+'</p>',controls)+
+ section('分时明细（UTC）',slot,badge('最近观测 '+date(r.last)))
+}
+function coverage(){
+ const body=stats.map(s=>[modes[s.source],date(s.first)+' 至 '+date(s.last),s.batches+' 批 · 已知丢失 '+s.lost+' 条'].join('\n')).join('\n\n');
+ ask('采集覆盖',body||'当前还没有数据')
+}
+function managedRules(rows){
+ return rows.map(r=>row(r.path.split('\\').pop()+'　·　'+(!r.exists?'程序已移动或卸载':r.configured?'已写入阻止规则':'规则已变更或停用'),r.path,btn('解除限制','unblock:'+r.id))).join('')
+}
 function list(rows,series=false){
  const max=Math.max(1,...rows.map(r=>r.tx+r.rx));
  return table([series?'时段（UTC）':'应用','范围','协议','接收 ↓','发送 ↑','TCP 建连','采样次数'],rows.map(r=>[
@@ -70,46 +150,49 @@ function list(rows,series=false){
 }
 async function render(which=page){
  const id=++epoch;
- if(which!==page){offset=0;$('main').scrollTop=0}
+ clearTimeout(pendingSearch);++renderSerial;pane=null;
+ if(which!==page){offset=0;term='';scope='all';detail=null}
+ $('main').scrollTop=0;
  page=which;
  const state=await call('state');if(epoch!==id)return;
  data=state;config=data.config;stats=data.health.stats;days=Math.min(days,config.retention);navigation();
  let html='<h1>'+pages[page]+'</h1><p class="lead">'+descriptions[page]+'</p>';
- if(page<=2){
- const r=await call('usage',{days,page:page===0?0:offset});if(epoch!==id)return;
- raw=r.rows;
- const controls='<div class="line">'+(page?'<input id="search" placeholder="筛选本页程序" aria-label="筛选本页程序">':'')+picker()+'</div>';
+ if(detail){
+ html=activityDetails(detail);
+ pane={remote:true,view:rows=>list(rows,true)};
+ }else if(page<=2){
+ const controls='<div class="line">'+(page?searchBox('搜索全部应用或路径'):'')+picker()+'</div>';
  if(page===0){
  const latest=stats[0],source=modes[latest?.source]||'等待数据';
  html+='<div class="grid">'+metric('采集方式',source,latest?date(latest.last):'尚未写入',live()?'green':'')+metric('记录保留',config.retention+' 天','每 '+config.interval+' 秒写入一次','blue')+metric('历史库占用',bytes(state.size),'含尚未合并的日志')+'</div>';
- html+=hint(!config.enabled?'采集已暂停。历史数据仍可查询。':!live()?'未收到最近的有效记录。检查目录权限或重试采集。':latest.source==='etw'?'ETW 为进程收发估计量。回环可能是代理入口，避免与外部流量相加。':'当前只统计已建立的 TCP 连接快照。无法据此换算字节、连接次数，也可能漏掉短连接。',config.enabled&&live()&&latest.source==='etw');
+ if(!config.enabled||!live()||latest.source!=='etw')html+=hint(!config.enabled?'采集已暂停。历史数据仍可查询。':!live()?'未收到最新记录。请检查目录权限或重试采集。':'TCP 快照只能反映观察次数，无法换算字节数。');
  if(config.pause_goal){
  const pause=await call('pause_calendar').catch(()=>null);if(epoch!==id)return;
- if(!pause||pause.state!=='paused'||!pause.review_date)html+=section('更新暂停提醒',row(pause?.state==='paused'?'请复核暂停时间':'请核对 Windows 更新状态',pause?.expiration?'系统记录的到期日为 '+date(pause.expiration):'当前无法确认暂停日期。',btn('查看更新','go:5')));
+ if(!pause||pause.state!=='paused'||!pause.review_date)html+='<div class="line reminder">请核对 Windows 暂停到期日 '+date(pause?.expiration)+btn('查看更新','go:5')+'</div>';
  }
- html+=section('应用活动',list(raw.slice(0,7))+'<div class="line end">'+btn('全部历史 →','go:1')+'</div>',controls);
- html+=section('记录状态',row('静默模式','不会自动阻断新应用，也不会弹窗。',btn(config.enabled?'暂停记录':'恢复记录','toggle:enabled',true))+row('Agent 提案','操作前需本机确认。',btn(state.access.pending.length+' 项待处理','go:7'))+(!live()&&config.enabled?btn('重试采集','retry'):''));
+ html+=section('应用活动',slot,controls+btn('全部历史 →','go:1'));
+ html+='<div class="line shortcuts">'+btn(config.enabled?'暂停记录':'恢复记录','toggle:enabled')+(!live()&&config.enabled?btn('重试采集','retry'):'')+'<div class="grow"></div>'+btn('Agent 提案 · '+state.access.pending.length,'go:7')+'</div>';
  }else{
- html+=section(page===1?'按网络范围汇总':'按程序查看', '<div id="results">'+list(raw)+'</div>'+navPages(r),controls);
- html+=hint('点击应用查看完整路径和分时明细。外部地址可能来自代理出口，回环包含本地通信。未观测到的数值显示为横线。');
- if(page===1)html+=section('采集覆盖',table(['来源','首次写入','最近写入','写入批次','已知丢失'],stats.map(s=>[modes[s.source],date(s.first),date(s.last),s.batches,s.lost]))+'<p>上表覆盖整个保留期，批次间可能存在关机或休眠空档。</p>');
+ html+=section(page===1?'按网络范围汇总':'按程序查看',slot,controls+(page===1?btn('采集覆盖','coverage'):''));
  }
+ pane={remote:true,view:rows=>list(rows),extra:page===0?56:0};
  }else if(page===3){
  const s=await call('startup');if(epoch!==id)return;
  raw=s.rows;
  const editable=raw.filter(r=>r.editable), paused=editable.filter(r=>!r.enabled);
- html+='<div class="grid">'+metric('可管理',editable.length+' 项','按登录入口分别操作','blue')+metric('已关闭自启',paused.length+' 项','可恢复或重新启用','green')+metric('仅查看',(raw.length-editable.length)+' 项','含受保护程序和系统服务')+'</div>';
- html+=section('自启入口','<div id="results">'+startupRows(raw)+'</div>','<input id="search" placeholder="搜索 WPS、vivo 或类型">'+btn('系统启动应用','open:startup'));
+ html+='<div class="grid">'+metric('可管理',editable.length+' 项','按登录入口分别操作','blue')+metric('已关闭自启',paused.length+' 项','可恢复或重新启用','green')+metric('只读',(raw.length-editable.length)+' 项','点「查看原因」了解详情')+'</div>';
  if(s.tasks_unreadable||s.services_unreadable||s.folders_unreadable)html+=hint('部分启动来源无法读取，请检查权限。');
- html+=hint('Run 和启动目录会保留备份。计划任务开关影响该任务的全部触发器。服务仅支持已识别的 vivo 同步组件，关闭自启将改为手动。不会结束正在运行的程序。');
+ const scopePicker='<select id="scopeFilter" aria-label="筛选自启状态"><option value="all">全部入口</option><option value="edit">可管理</option><option value="off">已关闭自启</option><option value="service">仅服务</option><option value="locked">只读</option></select>';
+ html+=section('自启入口',slot,searchBox('搜索名称、类型或原因')+scopePicker+btn('启动应用','open:startup')+btn('服务','open:services'));
+ pane={source:raw,view:startupRows,filter:r=>({all:true,edit:r.editable,off:!r.enabled,service:r.kind==='服务',locked:!r.editable})[scope]};
  }else if(page===4){
  const f=await call('firewall');if(epoch!==id)return;
  raw=f.rules;
  const pickerHtml='<select id="process" aria-label="选择运行中的程序"><option value="">从正在运行的程序中选择…</option>'+f.processes.map(p=>'<option value="'+esc(p)+'">'+esc(p.split('\\').pop()+'　·　'+p)+'</option>').join('')+'</select>';
  html+=section('阻止程序直接联网','<div class="program">'+pickerHtml+'<div class="line"><input id="exe" aria-label="程序完整路径" placeholder="或粘贴 EXE 的完整路径">'+btn('阻止联网','block',true)+'</div></div>',btn('历史应用','go:2'));
- html+=hint(f.ready?'当前网络防火墙已开启。规则覆盖所有网络，包括局域网。系统、远控、代理及安全组件受保护。':'活动防火墙未开启或受组织策略限制。请先检查防护状态。',f.ready);
- html+=section('已管理的出站规则 · '+raw.length,raw.length?raw.map((r,i)=>row(r.path.split('\\').pop()+'　·　'+(!r.exists?'程序已移动或卸载':r.configured?'已写入阻止规则':'规则已变更或停用'),r.path,btn('解除限制','unblock:'+i))).join(''):empty('还没有出站限制。新安装的软件默认只记录。'),btn('高级防火墙','open:firewall'));
- html+=hint('规则按完整路径生效。应用换路径、独立更新器、本机代理和共享服务需要分别核对。请重新建立连接验证，解除限制只移除本应用的规则。');
+ html+=hint(f.ready?'防火墙已开启。规则覆盖局域网和外网，仅匹配完整路径。代理、独立更新器和新路径需另行核对。':'活动防火墙未开启或受组织策略限制。请先检查防护状态。',f.ready);
+ html+=section('出站规则 · '+raw.length,slot,searchBox('搜索规则路径')+btn('高级防火墙','open:firewall'));
+ pane={source:raw,view:managedRules,cards:true,none:'还没有出站限制。新安装的软件默认只记录。'};
  }else if(page===5){
  const u=await call('updates');if(epoch!==id)return;
  const label={paused:'暂停中',unknown:'待核实',resumed:'已恢复',expired:'已到期'}[u.state];
@@ -129,13 +212,15 @@ async function render(which=page){
 
  }else if(page===7){
  const a=state.access,g=a.grant;
- html+=section('访问限制',row('历史查询上限','同时受配对天数与保留时长限制。Agent 只能建议收紧上限。','<input type="number" min="1" max="180" id="cap" value="'+config.agent_limit+'"> 天 '+btn('保存','cap')));
+ html+='<details id="limits"><summary>历史查询上限 · '+config.agent_limit+' 天</summary>'+row('调整上限','同时受配对天数与保留时长限制。','<input type="number" min="1" max="180" id="cap" value="'+config.agent_limit+'"> 天 '+btn('保存','cap'))+'</details>';
  html+=section('本机 MCP · stdio',row(g?'已配对':'未开启',g?('可查 '+Math.min(g.days,config.agent_limit,config.retention)+' 天 · '+(g.plan?'允许提案':'只读')+' · 到期 '+date(g.until)):'一次仅授权一个客户端，30 天后过期。',g?btn('撤销授权','revoke'):'')+'<div class="line"><label>可查询天数<input type="number" id="scope" min="1" max="180" value="'+Math.min(7,config.retention)+'"></label><label><input type="checkbox" id="plan">允许提交提案</label><div class="grow"></div>'+btn(g?'替换配对':'生成客户端配置','pair',true)+'</div>');
  html+=hint('只向信任的客户端提供配置。客户端可能把脱敏汇总传给云端模型。配对密钥仅显示一次，请勿上传或分享。');
- html+=section('等待本机确认',a.pending.length?a.pending.map(p=>row(p.key.startsWith('system.')?describe(p.key):names[p.key]+'　'+config[p.key]+' → '+p.value,'截止 '+date(p.until),btn('拒绝','reject:'+p.id)+btn('复核','approve:'+p.id,true))).join(''):empty('没有待处理的提案'));
+ html+=section('等待本机确认',slot);
+ pane={cards:true,source:a.pending,none:'没有待处理的提案',view:rows=>rows.map(p=>row(p.key.startsWith('system.')?describe(p.key):names[p.key]+'　'+config[p.key]+' → '+p.value,'截止 '+date(p.until),'<div class="line">'+btn('拒绝','reject:'+p.id)+btn('复核','approve:'+p.id,true)+'</div>')).join('')};
  }else if(page===8){
  const history=await call('audit');
- html+=section('变更历史',table(['时间','来源','项目','原值','新值',''],history.map(r=>[date(r.utc),r.actor==='local'?'本机':'Agent + 本机',esc(describe(r.key)),r.before??'—',r.after??'—',r.revision===config.revision?btn('恢复','undo:'+r.key+':'+r.before):''])));
+ html+=section('变更历史',slot);
+ pane={source:history,view:rows=>table(['时间','来源','项目','原值','新值',''],rows.map(r=>[date(r.utc),r.actor==='local'?'本机':'Agent + 本机',esc(describe(r.key)),r.before??'—',r.after??'—',r.revision===config.revision?btn('恢复','undo:'+r.key+':'+r.before):'']))};
  }else{
  html+=section('静默记录',row('联网记录','暂停后不再写入新的网络活动。',btn(config.enabled?'暂停记录':'恢复记录','toggle:enabled'))+
  row('关闭窗口后继续记录','仅在本次登录期间有效。再次打开窗口可以停止记录。',btn(config.background?'已开启 · 关闭':'开启','toggle:background'))+
@@ -144,18 +229,19 @@ async function render(which=page){
  html+=section('存储与隐私',row('数据目录',state.folder,badge(bytes(state.size)))+row('网络元数据','本地存储程序路径和汇总。不会写入数据包内容、域名、远端 IP 或命令行。','')+row('客户端授权','控制 Agent 可查询的天数，并复核提案。',btn('管理授权','go:7')));
  }
  if(epoch!==id)return;
+ article.classList.toggle('paged',!!pane);
+ article.dataset.page=page;
  article.innerHTML=html;
  if($('#process'))$('#process').onchange=e=>{$('#exe').value=e.target.value};
  if($('#period'))$('#period').onchange=e=>{days=Number(e.target.value);offset=0;render().catch(fail)};
  if($('#interval'))$('#interval').onchange=e=>{const i=Number(e.target.value);e.target.value=config.interval;change('interval',i)};
- if($('#search'))$('#search').oninput=e=>{
- const subset=raw.filter(r=>[r.app,r.path,r.name,r.kind].join(' ').toLowerCase().includes(e.target.value.toLowerCase()));
- $('#results').innerHTML=page===3?startupRows(subset):list(subset)
- }
+ if($('#limits'))$('#limits').ontoggle=()=>fill().catch(fail);
+ bindFilters();
+ if(pane)await fill();
 }
 function startupRows(rows){
  return table(['名称','来源','范围','自启状态','操作'],rows.map(r=>[
- '<span title="'+esc(r.name)+'">'+esc(r.name)+'</span>',esc(r.kind),esc(r.scope),r.enabled?(r.kind==='服务'?'自动':'已登记'):(r.kind==='服务'?'手动':'已关闭'),r.editable?btn(r.enabled?'关闭自启':'启用自启','startup:'+r.id):badge('只读')
+ '<span title="'+esc(r.name)+'">'+esc(r.name)+'</span>',esc(r.kind),esc(r.scope),r.enabled?(r.kind==='服务'?'自动':'已登记'):(r.kind==='服务'?'手动':'已关闭'),r.editable?btn(r.kind==='服务'?(r.enabled?'改为手动':'改为自动'):(r.enabled?'关闭自启':'启用自启'),'startup:'+r.id):'<button class="locked" data-act="reason:'+esc(r.id)+'" title="'+esc(r.reason)+'">只读 · 查看原因</button>'
  ]))
 }
 const opNames={block:'阻止直接联网',unblock:'解除联网限制',disable_start:'关闭自启',enable_start:'启用自启',disable_updates:'关闭自动更新',restore_updates:'恢复更新配置'};
@@ -201,7 +287,21 @@ function change(key,value,plan=null){
 }
 async function action(s){
  const [act,arg,v]=s.split(':'),i=Number(arg);
- if(act==='go')return render(i);
+ if(act==='go'){detail=null;return render(i)}
+ if(act==='back'){detail=null;return render()}
+ if(act==='turn'){
+ if(!pane?.limit||!(i>=1&&i<=Math.ceil(pane.total/pane.limit)))return;
+ setPos((i-1)*pane.limit);return fill()
+ }
+ if(act==='coverage')return coverage();
+ if(act==='reason'){
+ const r=raw.find(r=>r.id===arg&&!r.editable);if(!r)return;
+ return ask(r.name+' · 只读',r.kind+' · '+r.scope+'\n\n'+r.reason+(r.kind==='服务'?'\n\n可通过本页「服务」查看 Windows 服务属性。':''))
+ }
+ if(act==='chooseProcess'){
+ await render(4);
+ $('#process')?.focus();toast('请重新打开目标程序，按名称和完整路径选择。历史记录不会被改写。');return
+ }
  if(act==='startup'){const r=raw.find(r=>r.id===arg&&r.editable);if(!r)throw Error('自启项已变化');return control({kind:r.enabled?'disable_start':'enable_start',target:arg})}
  if(act==='policy')return control({kind:arg});
  if(act==='block'){
@@ -209,21 +309,16 @@ async function action(s){
  if(!target)throw Error('请先选择程序或输入完整路径');
  return control({kind:'block',target})
  }
- if(act==='unblock')return control({kind:'unblock',target:raw[i].path});
+ if(act==='unblock')return control({kind:'unblock',target:raw.find(r=>r.id===arg)?.path});
  if(act==='open')return call('open',{panel:arg});
  if(act==='toggle')return change(arg,1-config[arg]);
  if(act==='save')return change('retention',Number($('#days').value));
  if(act==='cap')return change('agent_limit',Number($('#cap').value));
  if(act==='undo')return change(arg,Number(v));
- if(act==='next'||act==='prev'){offset+=act==='next'?1:-1;return render()}
  if(act==='app'){
- const r=raw.find(x=>x.id===i),id=++epoch;
- const series=await call('usage',{days,app:i,series:true});
- if(id!==epoch)return;
- article.innerHTML='<div class="line">'+btn('← 返回','back')+'<h1>'+esc(r.app)+'</h1></div>'+
- section('可执行文件','<code>'+esc(r.path)+'</code><p>本行最近观测于 '+date(r.last)+'</p>',btn('阻止联网','block:'+r.id,true)+btn('管理规则','go:4'))+
- section('最近分时明细',list(series.rows,true)+(series.more?hint('仅显示前 100 条，请缩小时间范围或使用 MCP 分页。'):''));
- $('main').scrollTop=0;return
+ const r=raw.find(x=>x.id===i);
+ if(!r)throw Error('此记录已变化，请刷新');
+ detail=r;detailOffset=0;return render()
  }
  if(act==='revoke')return ask('撤销当前授权','已发放的配置和未处理提案将同时失效。',async()=>{await call('revoke');await render()});
  if(act==='pair'){
@@ -255,10 +350,44 @@ window.addEventListener('error',e=>fail(e.error||e.message));
 (async()=>{
  await render();
  if(smoke){
- const tested=[];
+ const tested=[],layouts=[];
+ function measure(section){
+ const m=$('main'),box=$('#results'),table=box?.querySelector('.table');
+ if(!box)return;
+ layouts.push({section,rows:box.querySelectorAll('tbody tr,.row').length,limit:pane.limit,overflow:m.scrollHeight-m.clientHeight,horizontal:table?table.scrollWidth-table.clientWidth:0});
+ }
+
  for(let i=0;i<pages.length;i++){await render(i);if($('h1').textContent!==pages[i]||!$('section'))throw Error('page '+i);if(i===3&&!$('#results'))throw Error('startup controls');
  if(i===4&&(!$('#exe')||!$('#process')||!$('[data-act="block"]')))throw Error('firewall controls');
  if(i===5&&!article.textContent.includes('NoAutoUpdate'))throw Error('policy controls');
+ measure(i);
+ if(pane&&pane.total>pane.limit){
+ const limit=pane.limit;
+ await action('turn:2');
+ if(pos()!==limit)throw Error('pagination '+i+' offset '+pos()+' initial limit '+limit+' final limit '+pane.limit);
+ if(i===1){
+ const app=raw[0].id;await action('app:'+app);
+ measure('detail');
+ await action('back');if(pos()!==limit)throw Error('lost offset');
+ }
+ if(i===3){
+ const entry=raw.find(r=>!r.editable);
+ if(entry){
+ await action('reason:'+entry.id);
+ if(!modal.open||!$('#detail').textContent.includes(entry.reason))throw Error('reason');
+ modal.close();
+ }
+ scope='locked';setPos(0);await fill();
+ if($('#results [data-act^="startup:"]'))throw Error('locked filter');
+ scope='all';
+ }
+ await action('turn:1');
+ }
+ if(i===1&&raw.some(isUnknown)){
+ await action('app:'+raw.find(isUnknown).id);measure('unknown');
+ if(!$('[data-act="chooseProcess"]')||$('[data-act^="block:"]'))throw Error('unsafe rule');
+ await action('back')
+ }
  if(i===3&&raw.some(r=>r.editable)){
  const target=raw.find(r=>r.editable);
  await action('startup:'+target.id);
@@ -271,8 +400,8 @@ window.addEventListener('error',e=>fail(e.error||e.message));
  modal.close();
  }
  tested.push(i)}
- window.ipc.postMessage(JSON.stringify({op:'result',ok:true,pages:tested.length}))
+ window.ipc.postMessage(JSON.stringify({op:'result',ok:true,pages:tested.length,width:innerWidth,height:innerHeight,layouts}))
  }else{
- setInterval(()=>{if(page===0&&$('#period')&&!document.hidden&&!modal.open)render().catch(fail)},15000);
+ setInterval(()=>{if(page===0&&!detail&&pos()===0&&$('#period')&&!document.hidden&&!modal.open)render().catch(fail)},15000);
  }
 })().catch(fail);

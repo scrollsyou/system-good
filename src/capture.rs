@@ -22,6 +22,7 @@ type Records = BTreeMap<(u32, &'static str, &'static str), Count>;
 #[derive(Default)]
 struct State {
     rows: Records,
+    identities: crate::identity::Cache,
     lost: i64,
 }
 fn route(addr: IpAddr) -> &'static str {
@@ -66,11 +67,11 @@ pub(crate) fn process(pid: u32) -> String {
     }
     "[未归属]".into()
 }
-fn resolve(rows: Records) -> Batch {
+fn resolve(rows: Records, owner: impl Fn(u32) -> String) -> Batch {
     let mut paths = BTreeMap::new();
     let mut out = Batch::new();
     for ((pid, route, proto), count) in rows {
-        let path = paths.entry(pid).or_insert_with(|| process(pid));
+        let path = paths.entry(pid).or_insert_with(|| owner(pid));
         let r = out.entry((path.clone(), route, proto)).or_default();
         r.samples += count.samples;
         r.opens += count.opens;
@@ -135,14 +136,19 @@ fn table(family: u16, rows: &mut Records) -> Result<()> {
     bail!("TCP 表变化过快")
 }
 pub fn snapshot() -> Result<Batch> {
+    let stamp = crate::identity::now();
     let mut rows = Records::new();
     table(AF_INET, &mut rows)?;
     table(AF_INET6, &mut rows)?;
-    Ok(resolve(rows))
+    let mut ids = crate::identity::Cache::default();
+    for &(pid, _, _) in rows.keys() {
+        ids.observe(pid, stamp);
+    }
+    Ok(resolve(rows, |pid| ids.name(pid)))
 }
 
 const PROVIDER: GUID = GUID::from_u128(0x7dd42a49_5329_4832_8dfd_43d979153a88);
-fn event(s: &mut State, id: u16, data: &[u8]) {
+fn event(s: &mut State, id: u16, data: &[u8], time: u64) {
     let (v6, udp, op) = match id {
         10..=12 => (false, false, id - 10),
         26..=28 => (true, false, id - 26),
@@ -156,6 +162,7 @@ fn event(s: &mut State, id: u16, data: &[u8]) {
         return;
     }
     let pid = u32::from_le_bytes(data[..4].try_into().unwrap());
+    s.identities.observe(pid, time);
     let size = u32::from_le_bytes(data[4..8].try_into().unwrap());
     let addr = |offset| -> IpAddr {
         if v6 {
@@ -195,13 +202,10 @@ unsafe extern "system" fn on_event(p: *mut EVENT_RECORD) {
     let e = unsafe { &*p };
     let desc = e.EventHeader.EventDescriptor;
     let g = e.EventHeader.ProviderId;
-    if (g.data1, g.data2, g.data3, g.data4)
-        != (
-            PROVIDER.data1,
-            PROVIDER.data2,
-            PROVIDER.data3,
-            PROVIDER.data4,
-        )
+    let matches_guid =
+        |x: GUID| (g.data1, g.data2, g.data3, g.data4) == (x.data1, x.data2, x.data3, x.data4);
+    let process_event = matches_guid(crate::identity::PROVIDER);
+    if (!process_event && !matches_guid(PROVIDER))
         || e.UserContext.is_null()
         || e.UserData.is_null()
     {
@@ -209,13 +213,22 @@ unsafe extern "system" fn on_event(p: *mut EVENT_RECORD) {
     }
     let shared = unsafe { &*e.UserContext.cast::<Mutex<State>>() };
     if let Ok(mut lock) = shared.lock() {
+        if process_event {
+            unsafe {
+                lock.identities.lifecycle(e);
+            }
+            return;
+        }
         if desc.Version != 0 {
             lock.lost += 1;
             return;
         }
-        event(&mut lock, desc.Id, unsafe {
-            std::slice::from_raw_parts(e.UserData.cast(), e.UserDataLength as usize)
-        });
+        event(
+            &mut lock,
+            desc.Id,
+            unsafe { std::slice::from_raw_parts(e.UserData.cast(), e.UserDataLength as usize) },
+            e.EventHeader.TimeStamp as u64,
+        );
     }
 }
 #[repr(C)]
@@ -246,8 +259,11 @@ pub struct Trace {
 }
 impl Trace {
     pub fn start() -> Result<Self> {
+        Self::named("SystemGood.Activity.v1")
+    }
+    fn named(session: &str) -> Result<Self> {
         let mut h = CONTROLTRACE_HANDLE::default();
-        let mut name: Vec<u16> = "SystemGood.Activity.v1\0".encode_utf16().collect();
+        let mut name: Vec<u16> = session.encode_utf16().chain([0]).collect();
         let mut p = properties();
         // SAFETY: the name and trailing properties allocation satisfy the ETW ABI.
         // Never attach to or stop an already existing session.
@@ -272,6 +288,18 @@ impl Trace {
                 null(),
             );
             ensure!(r == 0, "EnableTrace {r}");
+            // Optional process lifetime events for programs which exit before
+            // the network buffer arrives. No command lines or arguments.
+            EnableTraceEx2(
+                h,
+                &crate::identity::PROVIDER,
+                EVENT_CONTROL_CODE_ENABLE_PROVIDER,
+                4,
+                0x10,
+                0,
+                0,
+                null(),
+            );
             let state = trace.state.clone();
             let mut file = EVENT_TRACE_LOGFILEW {
                 LoggerName: name.as_mut_ptr(),
@@ -305,7 +333,10 @@ impl Trace {
         self.lost = total;
         let state =
             std::mem::take(&mut *self.state.lock().map_err(|_| anyhow::anyhow!("采集失败"))?);
-        Ok((resolve(state.rows), state.lost + lost as i64))
+        Ok((
+            resolve(state.rows, |pid| state.identities.name(pid)),
+            state.lost + lost as i64,
+        ))
     }
 }
 impl Drop for Trace {
@@ -383,6 +414,49 @@ pub fn record(dir: &std::path::Path, once: bool) -> Result<()> {
 mod tests {
     use super::*;
     #[test]
+    fn fixture_loopback() {
+        if let Ok(port) = std::env::var("SG_LOOPBACK_PORT") {
+            use std::io::Write;
+            let mut s =
+                std::net::TcpStream::connect(("127.0.0.1", port.parse::<u16>().unwrap())).unwrap();
+            s.write_all(&[1u8; 1024]).unwrap();
+        }
+    }
+    #[test]
+    #[ignore = "Windows ETW permissions required. Sends 1 KiB only to a local listener."]
+    fn short_lived_child() -> Result<()> {
+        let mut trace = Trace::named(&format!("SG.Local.{}", std::process::id()))?;
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0))?;
+        let dir = std::env::temp_dir().join(crate::token()?);
+        std::fs::create_dir_all(&dir)?;
+        let exe = dir.join("fast-client.exe");
+        std::fs::copy(std::env::current_exe()?, &exe)?;
+        let mut child = std::process::Command::new(&exe)
+            .env(
+                "SG_LOOPBACK_PORT",
+                listener.local_addr()?.port().to_string(),
+            )
+            .args(["--exact", "capture::tests::fixture_loopback"])
+            .spawn()?;
+        let pid = child.id();
+        ensure!(child.wait()?.success());
+        drop(listener);
+        thread::sleep(Duration::from_secs(4));
+        let path = trace.state.lock().unwrap().identities.name(pid);
+        let (data, lost) = trace.drain()?;
+        let matched = data.keys().any(|(p, scope, _)| {
+            p.eq_ignore_ascii_case(exe.to_str().unwrap()) && *scope == "loopback"
+        });
+        std::fs::remove_file(&exe)?;
+        std::fs::remove_dir(&dir)?;
+        println!(
+            "pid matched = {}, record matched = {matched}, events lost = {lost}",
+            path.ends_with("fast-client.exe")
+        );
+        ensure!(matched, "short process did not match");
+        Ok(())
+    }
+    #[test]
     fn network_scope() {
         for (ip, r) in [
             ("127.0.0.1", "loopback"),
@@ -405,12 +479,12 @@ mod tests {
         b[8] = 8;
         b[12] = 10;
         for id in [10, 11, 12, 42, 43, 44] {
-            event(&mut s, id, &b)
+            event(&mut s, id, &b, 0)
         }
         let c = &s.rows[&(77, "external", "tcp")];
         assert_eq!((c.tx, c.rx, c.opens), (50, 50, 1));
         assert_eq!(s.rows[&(77, "external", "udp")].rx, 50);
-        event(&mut s, 11, &[]);
+        event(&mut s, 11, &[], 0);
         assert_eq!(s.lost, 1);
     }
 }

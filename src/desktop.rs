@@ -49,13 +49,17 @@ fn dispatch(dir: &Path, v: &Value, smoke: bool) -> Result<Value> {
             );
         }
         "usage" => {
-            return db::usage(
+            return db::usage_window(
                 &c,
                 number(v, "days")?,
                 true,
                 v["app"].as_i64().unwrap_or(0),
                 v["series"] == true,
-                v["page"].as_i64().unwrap_or(0),
+                db::Window {
+                    offset: v["offset"].as_i64().unwrap_or(0),
+                    limit: v["limit"].as_i64().unwrap_or(100),
+                    search: v["search"].as_str().unwrap_or(""),
+                },
             );
         }
         "startup" | "updates" | "security" | "promotions" => return sg::review(op),
@@ -99,10 +103,20 @@ pub fn run(dir: &Path, smoke: bool) -> Result<()> {
     }
     drop(c);
     let events = EventLoopBuilder::<String>::with_user_event().build();
+    let viewport = if smoke {
+        match std::env::var("SG_SMOKE_SIZE").as_deref() {
+            Ok("small") => (720., 540.),
+            Ok("medium") => (960., 660.),
+            Ok("large") => (1440., 900.),
+            _ => (1176., 780.),
+        }
+    } else {
+        (1176., 780.)
+    };
     let window = WindowBuilder::new()
         .with_title("System Good  ·  系统管理")
         .with_visible(!smoke)
-        .with_inner_size(LogicalSize::new(1176., 780.))
+        .with_inner_size(LogicalSize::new(viewport.0, viewport.1))
         .with_min_inner_size(LogicalSize::new(720., 540.))
         .build(&events)?;
     let mut context = WebContext::new(Some(dir.join("WebView2")));

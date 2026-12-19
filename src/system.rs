@@ -153,6 +153,12 @@ pub fn open_panel(panel: &str) -> Result<()> {
         "start" => "ms-settings:personalization-start",
         "notifications" => "ms-settings:notifications",
         "network" => "ms-settings:network-datausage",
+        "services" => {
+            Command::new(sys()?.join("mmc.exe"))
+                .arg(sys()?.join("services.msc"))
+                .spawn()?;
+            return Ok(());
+        }
         "firewall" => {
             Command::new(sys()?.join("mmc.exe"))
                 .arg(sys()?.join("wf.msc"))

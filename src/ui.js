@@ -7,7 +7,7 @@ const descriptions=[
  '检查曾联网的程序和独立更新进程。不同安装路径分别统计。',
  '服务可在自动与手动之间切换，不会结束当前进程。只读项目可查看保护原因。',
  '新软件默认只观察。Windows 高级防火墙可按程序路径限制直接出站。',
- '分别查看功能更新和质量更新的到期时间。读取状态不会发起在线检查。',
+ '分开管理自动更新、服务和驱动。验证只读本机日志，不发起在线检查。',
  '按需检查系统防护状态，核对 Windows 推荐和通知偏好。',
  '使用本机标准输入输出连接。没有常驻 HTTP 端口，客户端关闭后 MCP 进程退出。',
  '查看最近 100 条本机操作。只有当前配置版本允许恢复，已清理的历史无法恢复。',
@@ -148,7 +148,48 @@ function list(rows,series=false){
  esc(routes[r.route]),esc(r.protocol.toUpperCase()),r.rx||r.tx||r.opens?bytes(r.rx):'—',r.rx||r.tx||r.opens?bytes(r.tx):'—',r.opens||'—',r.samples||'—'
  ]))
 }
+let updateView='controls', recentChecks=[];
+function updateTabs(){
+ const tabs=[['controls','更新控制'],['verify','验证实际效果'],['calendar','暂停日历']];
+ return '<div class="line wu-tabs">'+tabs.map(([key,label])=>btn(label,'wu:'+key,updateView===key)).join('')+'</div>'
+}
+function updateOptions(u){
+ const p=u.policy, d=p.drivers||{}, s=u.service||{};
+ const edition=({Core:'家庭版',CoreSingleLanguage:'家庭单语言版',CoreCountrySpecific:'家庭中文版',Professional:'专业版',Enterprise:'企业版',Education:'教育版'})[p.edition]||p.edition||'版本未知';
+ const states={owned:'已写入',available:'可配置',managed:'存在管理策略',external:'外部已设置',conflict:'配置冲突',busy:'运行中，稍后刷新',reset:'已被恢复',unsupported:'不支持该配置',unavailable:'无法读取'};
+ const state=x=>states[x.state]||'未知';
+ const toggle=(x,on,off,label)=>x.state==='owned'?btn('恢复原配置','policy:'+off):x.state==='available'?btn(label,'policy:'+on):badge(state(x));
+ const agent=({0:'未配置',1:'已禁用',2:'下载前通知',3:'安装前通知',4:'计划安装'})[u.agent_report?.level];
+ const au='NoAutoUpdate '+(p.value==null?'未配置':'= '+p.value)+' · '+state(p)+(agent?' · 旧版代理反馈为'+agent:'');
+ const serviceType=({2:'自动',3:'手动',4:'禁用'})[s.start]||'未知';
+ const service='wuauserv · '+serviceType+(s.stopped==null?'':s.stopped?' · 已停止':' · 正在运行或切换中');
+ const warn=s.state==='reset'?'原限制已失效，请核对实际记录。':s.state==='busy'?'等待服务自然停止后可操作。':'仅限制启动，Windows 可能重新启用。';
+ const control=s.state==='reset'?btn('清除旧标记','policy:restore_update_service'):toggle(s,'restrict_update_service','restore_update_service','限制启动');
+ let html=section('Windows 更新',row('请求关闭自动更新',au+'。长期关闭可能推迟安全修复。',toggle(p,'disable_updates','restore_updates','写入关闭策略'))+
+ row('更新服务 · 实验功能',service+'。'+warn+'可能影响手动更新、商店和安全情报。',control)+
+ row('质量更新中排除驱动 · 实验功能',state(d)+'。不影响厂商更新程序，可能错过驱动修复。',toggle(d,'exclude_drivers','restore_drivers','排除驱动')),badge(edition));
+ let note=p.edition?.startsWith('Core')?'家庭版可能忽略更新策略。':'更新策略无法保证停止所有检查。';
+ if(p.state==='owned')note+='关闭策略已写入，仍需核对后台是否有扫描。';
+ html+=hint(note+' 各开关可单独恢复，均不改变暂停日期。');
+ return html+section('第三方更新',row('独立更新程序','检查应用目录中的 Update、Updater 等程序。',btn('查看联网规则','go:4')))
+}
+function verification(r){
+ const e=r.events, n=r.background_checks;
+ recentChecks=r.recent_checks||[];
+ const range=(r.after_change?'上次策略或服务操作后':'最近 7 个 UTC 自然日内')+' · '+date(r.from)+' 至 '+date(r.until);
+ const note=n?'发现 '+n+' 次后台在线检查，其中 '+r.completed+' 次报告成功完成。':'没有确认后台在线检查，无法据此证明已停更。';
+ const checked=n?'最近一次在 '+date(r.last_check):'仅识别 Windows 更新协调器对 Windows Update 的非交互在线检查。';
+ const activity=(title,c)=>row(title,c.last_install?'最近安装于 '+date(c.last_install):'未发现安装成功记录',badge('下载 '+c.downloaded+'　安装成功 '+c.installed+'　失败 '+c.failed));
+ return section('后台在线检查','<p class="wu-range">'+esc(range)+'</p>'+hint(note+' '+checked),(recentChecks.length?btn('检查明细','checkTimes:0'):'')+btn('重新验证','wu:verify'))+
+ section('下载与安装记录',activity('Windows 11 系统补丁',e.windows)+activity('Defender',e.defender)+activity('Microsoft Store',e.store)+activity('其他或无法分类',e.other))+
+ '<p class="wu-note">'+esc('读取 '+r.files+' 个 ETL 文件，'+r.failed_sources+' 个来源读取失败。'+(r.partial?'证据有限。':'')+'仅统计已有日志，分类依赖事件标题及服务。记录可能轮换或缺失，检查不代表安装。')+'</p>'
+}
+function updateCalendar(u){
+ const label={paused:'暂停中',unknown:'待核实',resumed:'已恢复',expired:'已到期'}[u.state];
+ return section('Windows 暂停日历',row('系统暂停状态','单次暂停最长 35 天，需在系统设置中调整。',badge(label))+row('功能更新到期',date(u.feature),'')+row('质量更新到期',date(u.quality),'')+row('到期前 7 天提醒','仅在运行概览中提示，无后台弹窗。',btn(config.pause_goal?'关闭提醒':'开启提醒','toggle:pause_goal'))+row('建议复核',u.policy_key_present?'请核对组织管理状态。':u.review_date|| (u.suggested_date?'建议在系统中选择不晚于 '+u.suggested_date+' 的日期。':'请核对系统日历。'),btn('打开 Windows 更新','open:updates')))
+}
 async function render(which=page){
+ if(which===5&&page!==5)updateView='controls';
  const id=++epoch;
  clearTimeout(pendingSearch);++renderSerial;pane=null;
  if(which!==page){offset=0;term='';scope='all';detail=null}
@@ -194,17 +235,15 @@ async function render(which=page){
  html+=section('出站规则 · '+raw.length,slot,searchBox('搜索规则路径')+btn('高级防火墙','open:firewall'));
  pane={source:raw,view:managedRules,cards:true,none:'还没有出站限制。新安装的软件默认只记录。'};
  }else if(page===5){
- const u=await call('updates');if(epoch!==id)return;
- const label={paused:'暂停中',unknown:'待核实',resumed:'已恢复',expired:'已到期'}[u.state];
- const p=u.policy, managed={owned:'已写入关闭策略',available:'可配置',managed:'已存在管理策略',external:'已有外部设置',conflict:'检测到策略冲突'}[p.state];
- const agent=({0:'未配置',1:'已禁用',2:'下载前通知',3:'安装前通知',4:'计划安装'})[u.agent_report?.level]||'无法读取';
- const edition=({Core:'家庭版',CoreSingleLanguage:'家庭单语言版',CoreCountrySpecific:'家庭中文版',Professional:'专业版',Enterprise:'企业版',Education:'教育版'})[p.edition]||p.edition||'版本未知';
- const toggle=p.state==='owned'?btn('恢复原配置','policy:restore_updates'):p.state==='available'?btn('写入关闭策略','policy:disable_updates',true):badge('仅查看');
- html+=section('自动更新策略',row('请求关闭自动更新','策略保留至手动恢复。长期关闭可能推迟安全修复。',toggle)+row('NoAutoUpdate',managed+'　·　'+(p.value==null?'未配置':'值为 '+p.value),badge(edition))+row('Windows 更新代理反馈','旧版接口仅供参考，无法证明系统已停止检查。',badge(agent)));
- const report=p.state==='owned'&&u.agent_report?.level!==1?'当前代理未报告禁用，请勿依赖此策略阻止更新。':p.edition?.startsWith('Core')?'家庭版实测未确认长期停更。':'此设置无法保证停止所有检查。';
- html+=hint(report+' 保留手动更新入口，不修改更新服务、Defender 或已有暂停日期。');
- html+=section('Windows 暂停日历',row('系统暂停状态','单次暂停最长 35 天，需在系统设置中调整。',badge(label))+row('功能更新到期',date(u.feature),'')+row('质量更新到期',date(u.quality),'')+row('到期前 7 天提醒','仅在运行概览中提示，无后台弹窗。',btn(config.pause_goal?'关闭提醒':'开启提醒','toggle:pause_goal'))+row('建议复核',u.policy_key_present?'请核对组织管理状态。':u.review_date|| (u.suggested_date?'建议在系统中选择不晚于 '+u.suggested_date+' 的日期。':'请核对系统日历。'),btn('打开 Windows 更新','open:updates')));
- html+=section('第三方更新',row('独立更新程序','检查安装目录中的 Update、Updater 等独立程序。',btn('查看联网规则','go:4')));
+ html+=updateTabs();
+ if(updateView==='verify'){
+ article.innerHTML=html+hint('正在读取本地日志，不会发起检查更新。');
+ const report=await call('updates_verify');if(epoch!==id)return;
+ html+=verification(report)
+ }else{
+ const u=await call(updateView==='calendar'?'pause_calendar':'updates');if(epoch!==id)return;
+ html+=updateView==='calendar'?updateCalendar(u):updateOptions(u)
+ }
  }else if(page===6){
  const prefs=await call('promotions');
  html+=section('Windows 安全中心','<div id="security">'+row('Defender 与防火墙','仅在点击检查时读取状态。',btn('检查状态','check',true))+'</div>',btn('打开安全中心','open:security'));
@@ -244,7 +283,7 @@ function startupRows(rows){
  '<span title="'+esc(r.name)+'">'+esc(r.name)+'</span>',esc(r.kind),esc(r.scope),r.enabled?(r.kind==='服务'?'自动':'已登记'):(r.kind==='服务'?'手动':'已关闭'),r.editable?btn(r.kind==='服务'?(r.enabled?'改为手动':'改为自动'):(r.enabled?'关闭自启':'启用自启'),'startup:'+r.id):'<button class="locked" data-act="reason:'+esc(r.id)+'" title="'+esc(r.reason)+'">只读 · 查看原因</button>'
  ]))
 }
-const opNames={block:'阻止直接联网',unblock:'解除联网限制',disable_start:'关闭自启',enable_start:'启用自启',disable_updates:'关闭自动更新',restore_updates:'恢复更新配置'};
+const opNames={block:'阻止直接联网',unblock:'解除联网限制',disable_start:'关闭自启',enable_start:'启用自启',disable_updates:'关闭自动更新',restore_updates:'恢复更新配置',restrict_update_service:'限制更新服务启动',restore_update_service:'恢复更新服务',exclude_drivers:'排除驱动更新',restore_drivers:'恢复驱动策略'};
 function describe(key){
  if(!key.startsWith('system.'))return names[key]||key;
  const [,op,failed]=key.split('.');
@@ -261,7 +300,7 @@ async function control(action,id){
  try{
  await call('apply_system',{...req,token:info.token});
  await render(id?7:['block','unblock'].includes(info.key)?4:page);
- toast(({block:'出站规则已写入并回读，请重新连接验证',unblock:'本应用的阻止规则已移除',disable_updates:'关闭策略已写入，系统是否采纳仍待验证',restore_updates:'自动更新配置已恢复'})[info.key]||'启动设置已更改并回读')
+ toast(({block:'出站规则已写入并回读，请重新连接验证',unblock:'本应用的阻止规则已移除',disable_updates:'关闭策略已写入，系统是否采纳仍待验证',restore_updates:'自动更新配置已恢复',restrict_update_service:'启动限制已写入，请定期验证实际效果',restore_update_service:'已核对服务原配置并清除标记',exclude_drivers:'排除驱动策略已写入，系统是否采纳仍待验证',restore_drivers:'原驱动策略已恢复'})[info.key]||'启动设置已更改并回读')
  }finally{modifying=false}
  })
 }
@@ -303,6 +342,14 @@ async function action(s){
  $('#process')?.focus();toast('请重新打开目标程序，按名称和完整路径选择。历史记录不会被改写。');return
  }
  if(act==='startup'){const r=raw.find(r=>r.id===arg&&r.editable);if(!r)throw Error('自启项已变化');return control({kind:r.enabled?'disable_start':'enable_start',target:arg})}
+ if(act==='wu'&&page===5&&['controls','verify','calendar'].includes(arg)){updateView=arg;return render()}
+ if(act==='checkTimes'&&page===5&&i>=0&&i<recentChecks.length){
+ const rows=recentChecks.slice(i,i+6).map(x=>date(x.utc)+'　'+(x.completed?'已完成':'未确认完成'));
+ const turns=(i>=6?btn('上一页','checkTimes:'+(i-6)):'')+(i+6<recentChecks.length?btn('下一页','checkTimes:'+(i+6)):'');
+ ask('后台在线检查 · '+(1+i/6)+' / '+Math.ceil(recentChecks.length/6),'Windows 更新协调器 → Windows Update\n非交互在线检查，最多展示最近 64 条。\n\n'+rows.join('\n'));
+ if(turns)$('#detail').insertAdjacentHTML('beforeend','<div class="line wu-turn">'+turns+'</div>');
+ return
+ }
  if(act==='policy')return control({kind:arg});
  if(act==='block'){
  const target=arg?raw.find(r=>r.id===i)?.path:$('#exe').value.trim().replace(/^"(.*)"$/,'$1');
@@ -359,7 +406,30 @@ window.addEventListener('error',e=>fail(e.error||e.message));
 
  for(let i=0;i<pages.length;i++){await render(i);if($('h1').textContent!==pages[i]||!$('section'))throw Error('page '+i);if(i===3&&!$('#results'))throw Error('startup controls');
  if(i===4&&(!$('#exe')||!$('#process')||!$('[data-act="block"]')))throw Error('firewall controls');
- if(i===5&&!article.textContent.includes('NoAutoUpdate'))throw Error('policy controls');
+ if(i===5){
+ const measureUpdate=()=>{const main=$('main');layouts.push({section:updateView,overflow:main.scrollHeight-main.clientHeight,horizontal:main.scrollWidth-main.clientWidth})};
+ measureUpdate();
+ if(!article.textContent.includes('NoAutoUpdate')||!article.textContent.includes('wuauserv'))throw Error('policy controls');
+ for(const k of ['restrict_update_service','exclude_drivers']){
+ if($('[data-act="policy:'+k+'"]')){
+ await action('policy:'+k);
+ if(!modal.open||!$('#detail').textContent.includes('管理员'))throw Error('update confirmation');
+ modal.close();
+ }
+ }
+ await action('wu:verify');
+ measureUpdate();
+ if(!article.textContent.includes('后台在线检查')||!article.textContent.includes('Defender'))throw Error('log verification');
+ if(recentChecks.length){
+ await action('checkTimes:0');
+ if(!modal.open||!$('#detail').textContent.includes(date(recentChecks[0].utc)))throw Error('check details');
+ modal.close();
+ }
+ await action('wu:calendar');
+ measureUpdate();
+ if(!article.textContent.includes('功能更新到期'))throw Error('calendar');
+ await action('wu:controls');
+ }
  measure(i);
  if(pane&&pane.total>pane.limit){
  const limit=pane.limit;

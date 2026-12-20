@@ -1,13 +1,13 @@
 <h1 align="center"><img src="docs/images/mark.svg" width="31" alt=""> System Good</h1>
 
 > [!IMPORTANT]
-> **Windows 控制功能正在测试，尚未发包。** 本分支支持按程序直接限网、关闭和恢复自启、写入和撤销自动更新策略。家庭版长期停更仍未验证。[查看实测结果、操作说明与限制](docs/windows-controls.md)
+> **测试版 3 · 只看开关，怎么知道 Windows 昨晚还在检查更新？** 进入「更新管理 → 验证实际效果」，按时间核对后台扫描，区分系统补丁、Defender 和商店更新。本分支也支持按程序限网和管理自启。更新服务限制和驱动排除仍在实验阶段，家庭版长期停更未通过验收，暂未发包。[查看实测记录](docs/windows-controls.md)
 >
-> [联网规则](docs/images/controls/firewall.png) · [自启管理](docs/images/controls/startup-controls.png) · [更新管理](docs/images/controls/update-policy.png)
+> [联网规则](docs/images/controls/firewall.png) · [自启管理](docs/images/controls/startup-controls.png) · [更新管理](docs/images/controls/update-policy.png) · [验证实际效果](docs/images/controls/update-verify.png)
 
-| 限制程序联网 | 关闭应用自启 | 核对更新策略 |
+| 限制程序联网 | 关闭应用自启 | 查看 Windows 后台检查 |
 | --- | --- | --- |
-| [![联网规则](docs/images/controls/firewall.png)](docs/images/controls/firewall.png) | [![自启管理](docs/images/controls/startup-controls.png)](docs/images/controls/startup-controls.png) | [![更新管理](docs/images/controls/update-policy.png)](docs/images/controls/update-policy.png) |
+| [![联网规则](docs/images/controls/firewall.png)](docs/images/controls/firewall.png) | [![自启管理](docs/images/controls/startup-controls.png)](docs/images/controls/startup-controls.png) | [![检查、下载与安装记录](docs/images/controls/update-verify.png)](docs/images/controls/update-verify.png) |
 
 ## 已发布的 v0.1.0 观察版
 

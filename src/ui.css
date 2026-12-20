@@ -110,3 +110,33 @@ article.paged{padding-top:16px;padding-bottom:13px}
  .paged .grid{display:none}
  .paged[data-page="7"] .hint{font-size:12px}
 }
+.wu-tabs button{font-weight:500}
+.wu-range,.wu-note{margin-top:10px;line-height:1.6}
+.wu-turn{margin-top:12px}
+article[data-page="5"]{padding-bottom:14px}
+article[data-page="5"] section{padding:15px 18px;margin-top:12px}
+article[data-page="5"] .row{padding:9px 0}
+article[data-page="5"] .row:last-child{padding-bottom:0}
+article[data-page="5"] .row p{margin-top:3px}
+@media(max-height:740px){
+ article[data-page="5"]{padding-block:8px}
+ article[data-page="5"] .lead{display:none}
+ .wu-tabs{margin-top:8px}
+ article[data-page="5"] section,article[data-page="5"] .hint{margin-top:9px;padding:10px 14px}
+ article[data-page="5"] .row{padding:5px 0}
+ article[data-page="5"] .wu-note,article[data-page="5"] .wu-range{margin-top:6px}
+ article[data-page="5"] .hint{padding:7px 10px;margin-top:6px}
+}
+@media(max-height:590px){
+ article[data-page="5"]{padding-block:5px}
+ article[data-page="5"] section{padding:6px 10px;margin-top:6px}
+ article[data-page="5"] h2{font-size:15px}
+ article[data-page="5"] h1{font-size:19px}
+ article[data-page="5"] .wu-tabs{margin-top:4px}
+ article[data-page="5"] button{padding:4px 8px;font-size:12px}
+ article[data-page="5"] .row{padding:3px 0}
+ article[data-page="5"] .row h3, article[data-page="5"] p, article[data-page="5"] .hint{font-size:12px}
+ article[data-page="5"] .wu-note,article[data-page="5"] .wu-range{margin-top:5px}
+ article[data-page="5"] .row p{margin-top:0}
+ article[data-page="5"] .hint{padding:4px 8px}
+}

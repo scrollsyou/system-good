@@ -12,7 +12,8 @@ use serde_json::{Value, json};
 #[schemars(crate = "rmcp::schemars")]
 #[serde(deny_unknown_fields)]
 pub struct Request {
-    /// block, unblock, disable_start, enable_start, disable_updates or restore_updates
+    /// block, unblock, disable_start, enable_start, disable_updates, restore_updates,
+    /// restrict_update_service, restore_update_service, exclude_drivers or restore_drivers
     pub kind: String,
     /// Decimal usage app id for a firewall proposal, startup id for a startup proposal. Omit for updates.
     pub target: Option<String>,
@@ -42,6 +43,10 @@ impl Request {
             }
             "disable_updates" if id.is_empty() => Action::DisableUpdates,
             "restore_updates" if id.is_empty() => Action::RestoreUpdates,
+            "restrict_update_service" if id.is_empty() => Action::RestrictUpdateService,
+            "restore_update_service" if id.is_empty() => Action::RestoreUpdateService,
+            "exclude_drivers" if id.is_empty() => Action::ExcludeDrivers,
+            "restore_drivers" if id.is_empty() => Action::RestoreDrivers,
             _ => bail!("不支持的操作"),
         })
     }

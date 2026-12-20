@@ -108,9 +108,17 @@ impl Server {
     fn usage_series(&self, Parameters(q): Parameters<Query>) -> Output {
         self.usage(q, true)
     }
-    #[tool(description = "Read Windows Update pause diagnostics. Does not scan for updates.")]
+    #[tool(
+        description = "Read Windows Update pause, policy, service and driver settings. No online search."
+    )]
     fn updates_status(&self) -> Output {
         self.run(|_, _| crate::system::updates())
+    }
+    #[tool(
+        description = "Read existing local Windows Update logs after the latest automatic update policy or service change, up to seven UTC days within grant. Counts and up to 64 check times. No online search. Missing evidence is inconclusive."
+    )]
+    fn updates_verify(&self) -> Output {
+        self.run(|c, days| crate::update_check::verify(c, days))
     }
     #[tool(
         description = "Read local Defender and firewall state on request. Does not change protection."

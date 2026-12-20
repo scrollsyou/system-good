@@ -72,6 +72,20 @@ fn actual_stdio_session() {
     assert!(tools.iter().any(|t| t["name"] == "usage_top"));
     assert!(!tools.iter().any(|t| t["name"] == "change_apply"));
     assert!(tools.iter().any(|t| t["name"] == "system_plan"));
+    assert!(tools.iter().any(|t| t["name"] == "updates_verify"));
+    let report = request("updates_verify", json!({}));
+    let content = &report["result"]["structuredContent"];
+    assert!(content["background_checks"].is_number());
+    assert!(content["events"]["windows"]["installed"].is_number());
+    assert!(!content.to_string().contains("updateTitle"));
+    assert!(!content.to_string().contains("CallerId"));
+    assert_eq!(
+        request(
+            "system_plan",
+            json!({"kind":"restrict_update_service","target":"other"})
+        )["result"]["isError"],
+        true
+    );
     assert!(!tools.iter().any(|t| {
         t["name"]
             .as_str()

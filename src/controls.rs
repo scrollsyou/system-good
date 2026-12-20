@@ -101,6 +101,10 @@ pub enum Action {
     EnableStart(String),
     DisableUpdates,
     RestoreUpdates,
+    RestrictUpdateService,
+    RestoreUpdateService,
+    ExcludeDrivers,
+    RestoreDrivers,
 }
 impl Action {
     pub fn key(&self) -> &'static str {
@@ -111,6 +115,10 @@ impl Action {
             Self::EnableStart(_) => "enable_start",
             Self::DisableUpdates => "disable_updates",
             Self::RestoreUpdates => "restore_updates",
+            Self::RestrictUpdateService => "restrict_update_service",
+            Self::RestoreUpdateService => "restore_update_service",
+            Self::ExcludeDrivers => "exclude_drivers",
+            Self::RestoreDrivers => "restore_drivers",
         }
     }
     pub fn review(&self) -> Result<(String, bool)> {
@@ -140,6 +148,24 @@ impl Action {
             Self::DisableStart(id) | Self::EnableStart(id) => {
                 startup::review(id, matches!(self, Self::EnableStart(_)))?
             }
+            Self::RestrictUpdateService | Self::RestoreUpdateService => (
+                crate::update_service::review(matches!(self, Self::RestoreUpdateService))?,
+                true,
+            ),
+            Self::ExcludeDrivers | Self::RestoreDrivers => {
+                let p = policy::status()?;
+                let restore = matches!(self, Self::RestoreDrivers);
+                ensure!(
+                    p["drivers"]["state"] == if restore { "owned" } else { "available" },
+                    "驱动策略冲突，请刷新后核对"
+                );
+                let prompt = if restore {
+                    "恢复质量更新中的原有驱动策略，Windows 可能再次提供驱动。"
+                } else {
+                    "请求 Windows 从质量更新中排除驱动。可能错过驱动修复。家庭版可能忽略策略，手动安装和厂商软件仍可更新驱动。仅在隔离环境验证过此开关。"
+                };
+                (prompt.into(), true)
+            }
             Self::DisableUpdates | Self::RestoreUpdates => {
                 let status = policy::status()?;
                 let restoring = matches!(self, Self::RestoreUpdates);
@@ -147,7 +173,12 @@ impl Action {
                     status["state"] == if restoring { "owned" } else { "available" },
                     "策略已变化或受管理，请刷新"
                 );
-                (if restoring{"恢复原有自动更新配置。Windows 可能恢复自动下载和安装，已有暂停日期保持不变。"}else{"关闭自动更新，直至手动恢复。可能推迟安全修复，家庭版可能忽略策略。无法保证停止所有检查。保留原有暂停日期和手动更新入口。"}.into(),true)
+                let prompt = if restoring {
+                    "恢复原有自动更新策略。服务限制和暂停日期不会改变，Windows 可能恢复自动下载和安装。"
+                } else {
+                    "写入关闭自动更新的请求，保留至手动恢复。可能推迟安全修复，家庭版可能忽略策略。无法保证停止所有检查。服务和已有暂停日期不会改变。"
+                };
+                (prompt.into(), true)
             }
         })
     }
@@ -159,6 +190,10 @@ impl Action {
             Self::EnableStart(id) => startup::apply(id, true),
             Self::DisableUpdates => policy::apply(false),
             Self::RestoreUpdates => policy::apply(true),
+            Self::RestrictUpdateService => crate::update_service::apply(false),
+            Self::RestoreUpdateService => crate::update_service::apply(true),
+            Self::ExcludeDrivers => policy::drivers(false),
+            Self::RestoreDrivers => policy::drivers(true),
         }
     }
     pub fn execute(&self) -> Result<()> {

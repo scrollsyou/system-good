@@ -8,7 +8,9 @@ pub mod policy;
 pub mod proposals;
 pub mod startup;
 pub mod system;
+pub mod update_check;
 pub mod update_pause;
+mod update_service;
 pub fn lock_ui(dir: &std::path::Path) -> std::io::Result<std::fs::File> {
     use std::os::windows::fs::OpenOptionsExt;
     std::fs::OpenOptions::new()
@@ -73,5 +75,6 @@ pub fn capabilities() -> Value {
     json!({"version":env!("CARGO_PKG_VERSION"),"mode":"silent","new_apps":"observe",
       "changes":{"agent_limit":"1..180 days, tighten only","retention":"1..730 days","enabled":"0/1","interval":[10,30,60,120],"pause_goal":"0/1 advisory only","background":"0/1"},
       "requires_local_confirmation":true,"windows_pause":"user_action_required","system_writes":"local confirmation only","agent_can_apply":false,
+      "update_verification":"On demand, up to seven UTC calendar days within grant. No search. Absence of evidence is inconclusive.",
       "history":"UTC buckets. Samples are established TCP observations, not connections or bytes. ETW bytes are estimates when available. Local traffic can include proxies."})
 }

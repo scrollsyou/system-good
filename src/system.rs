@@ -21,7 +21,13 @@ fn string(root: HKEY, key: &str, name: &str) -> Option<String> {
 }
 pub fn updates() -> Result<Value> {
     let mut data = pause_calendar()?;
-    data["agent_report"] = json!(crate::policy::agent_report().ok());
+    let svc = crate::update_service::status(data["policy"]["managed"] == true)
+        .unwrap_or_else(|_| json!({"state":"unavailable"}));
+    // Don't activate WUA just to show this page when the service is idle.
+    if svc["stopped"] == false && svc["start"] != 4 {
+        data["agent_report"] = json!(crate::policy::agent_report().ok());
+    }
+    data["service"] = svc;
     Ok(data)
 }
 pub fn pause_calendar() -> Result<Value> {
@@ -123,7 +129,7 @@ pub fn promotions() -> Result<Value> {
 unsafe extern "system" {
     fn GetSystemDirectoryW(buf: *mut u16, size: u32) -> u32;
 }
-fn sys() -> Result<PathBuf> {
+pub(crate) fn sys() -> Result<PathBuf> {
     let mut b = [0u16; 1024];
     let n = unsafe { GetSystemDirectoryW(b.as_mut_ptr(), b.len() as u32) } as usize;
     ensure!(n > 0 && n < b.len(), "Windows 目录不可用");

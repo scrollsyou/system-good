@@ -150,7 +150,7 @@ function list(rows,series=false){
 }
 let updateView='controls', recentChecks=[];
 function updateTabs(){
- const tabs=[['controls','更新控制'],['verify','验证实际效果'],['calendar','暂停日历']];
+ const tabs=[['controls','更新控制'],['verify','验证实际效果'],['calendar','暂停与顺延']];
  return '<div class="line wu-tabs">'+tabs.map(([key,label])=>btn(label,'wu:'+key,updateView===key)).join('')+'</div>'
 }
 function updateOptions(u){
@@ -186,7 +186,16 @@ function verification(r){
 }
 function updateCalendar(u){
  const label={paused:'暂停中',unknown:'待核实',resumed:'已恢复',expired:'已到期'}[u.state];
- return section('Windows 暂停日历',row('系统暂停状态','单次暂停最长 35 天，需在系统设置中调整。',badge(label))+row('功能更新到期',date(u.feature),'')+row('质量更新到期',date(u.quality),'')+row('到期前 7 天提醒','仅在运行概览中提示，无后台弹窗。',btn(config.pause_goal?'关闭提醒':'开启提醒','toggle:pause_goal'))+row('建议复核',u.policy_key_present?'请核对组织管理状态。':u.review_date|| (u.suggested_date?'建议在系统中选择不晚于 '+u.suggested_date+' 的日期。':'请核对系统日历。'),btn('打开 Windows 更新','open:updates')))
+ const r=u.renewal||{state:'unknown'};
+ const status={off:'未开启',unknown:'读取失败',aligned:'已登记 · 日期一致',pending:'已登记 · 待核实',review:'需重新确认',task_error:'检查计划任务',overdue:'已错过运行时间，请核对任务'}[r.state];
+ const text=r.state==='review'?'已手动改期、暂停状态有变或写入失败，请移除后重新核对。':r.state==='task_error'?'计划任务或执行副本异常，无法保证每天运行。':r.state==='off'&&!r.eligible?'请先在 Windows 暂停更新，并核对管理策略和两类更新的暂停状态。':'管理员登录和每天 08:00 检查。每天延后一天，漏跑补算，最多至今天起 35 天。';
+ let controls=r.state==='off'?(r.eligible?btn('开启每日顺延','policy:enable_daily_pause',true):btn('打开 Windows 更新','open:updates')):r.state==='unknown'?badge('无法配置'):btn('停止顺延','policy:stop_daily_pause');
+ const display=(a,b)=>a&&a===b?date(a):'功能 '+date(a)+' · 质量 '+date(b);
+ let result=section('每日顺延 · 实验功能',row(status,text,controls)+(r.checked?row('上次核对 '+date(r.checked),'开启前的到期时间为 '+date(r.original),r.can_restore?btn('停止并还原日期','policy:restore_daily_pause'):''):''),badge(label));
+ result+=section('暂停日历',row('日历请求 · 功能更新到期 / 质量更新到期',display(u.feature,u.quality),btn('Windows 更新','open:updates'))+
+ row('内部策略记录',display(u.policy_feature,u.policy_quality),badge(u.dates_aligned?'日期一致':'未确认一致'))+
+ row('到期前 7 天提醒','仅在运行概览中提示。',btn(config.pause_goal?'关闭提醒':'开启提醒','toggle:pause_goal')));
+ return result+hint(u.dates_aligned?'日期一致不代表永久停更。请定期验证实际效果，并及时安装安全修复。':'日历与内部记录尚未确认一致。请按较早的到期时间复核，不要依赖自动顺延。')
 }
 async function render(which=page){
  if(which===5&&page!==5)updateView='controls';
@@ -208,8 +217,8 @@ async function render(which=page){
  html+='<div class="grid">'+metric('采集方式',source,latest?date(latest.last):'尚未写入',live()?'green':'')+metric('记录保留',config.retention+' 天','每 '+config.interval+' 秒写入一次','blue')+metric('历史库占用',bytes(state.size),'含尚未合并的日志')+'</div>';
  if(!config.enabled||!live()||latest.source!=='etw')html+=hint(!config.enabled?'采集已暂停。历史数据仍可查询。':!live()?'未收到最新记录。请检查目录权限或重试采集。':'TCP 快照只能反映观察次数，无法换算字节数。');
  if(config.pause_goal){
- const pause=await call('pause_calendar').catch(()=>null);if(epoch!==id)return;
- if(!pause||pause.state!=='paused'||!pause.review_date)html+='<div class="line reminder">请核对 Windows 暂停到期日 '+date(pause?.expiration)+btn('查看更新','go:5')+'</div>';
+ const pause=await call('pause_summary').catch(()=>null);if(epoch!==id)return;
+ if(!pause||pause.state!=='paused'||!pause.review_date||!pause.dates_aligned||['review','overdue','unknown'].includes(pause.renewal?.state))html+='<div class="line reminder">请核对 Windows 暂停到期日 '+date(pause?.expiration?Math.min(pause.expiration,pause.policy_feature||Infinity,pause.policy_quality||Infinity):0)+btn('核对日期','calendar')+'</div>';
  }
  html+=section('应用活动',slot,controls+btn('全部历史 →','go:1'));
  html+='<div class="line shortcuts">'+btn(config.enabled?'暂停记录':'恢复记录','toggle:enabled')+(!live()&&config.enabled?btn('重试采集','retry'):'')+'<div class="grow"></div>'+btn('Agent 提案 · '+state.access.pending.length,'go:7')+'</div>';
@@ -261,6 +270,9 @@ async function render(which=page){
  html+=section('变更历史',slot);
  pane={source:history,view:rows=>table(['时间','来源','项目','原值','新值',''],rows.map(r=>[date(r.utc),r.actor==='local'?'本机':'Agent + 本机',esc(describe(r.key)),r.before??'—',r.after??'—',r.revision===config.revision?btn('恢复','undo:'+r.key+':'+r.before):'']))};
  }else{
+ const login=await call('login_status');if(epoch!==id)return;
+ const loginBtn=login==='on'?btn('关闭登录自启','policy:disable_login'):login==='off'?btn('开启登录自启','policy:enable_login'):badge(login==='conflict'?'同名项来自其他位置':'读取失败');
+ html+=section('启动方式',row('登录时打开 System Good','仅当前账户。沿用静默记录设置，每日顺延使用独立任务。',loginBtn));
  html+=section('静默记录',row('联网记录','暂停后不再写入新的网络活动。',btn(config.enabled?'暂停记录':'恢复记录','toggle:enabled'))+
  row('关闭窗口后继续记录','仅在本次登录期间有效。再次打开窗口可以停止记录。',btn(config.background?'已开启 · 关闭':'开启','toggle:background'))+
  row('保留时间','1–730 天，缩短后将立即删除过期记录。','<input type="number" id="days" min="1" max="730" value="'+config.retention+'"> 天 '+btn('保存','save'))+
@@ -283,7 +295,7 @@ function startupRows(rows){
  '<span title="'+esc(r.name)+'">'+esc(r.name)+'</span>',esc(r.kind),esc(r.scope),r.enabled?(r.kind==='服务'?'自动':'已登记'):(r.kind==='服务'?'手动':'已关闭'),r.editable?btn(r.kind==='服务'?(r.enabled?'改为手动':'改为自动'):(r.enabled?'关闭自启':'启用自启'),'startup:'+r.id):'<button class="locked" data-act="reason:'+esc(r.id)+'" title="'+esc(r.reason)+'">只读 · 查看原因</button>'
  ]))
 }
-const opNames={block:'阻止直接联网',unblock:'解除联网限制',disable_start:'关闭自启',enable_start:'启用自启',disable_updates:'关闭自动更新',restore_updates:'恢复更新配置',restrict_update_service:'限制更新服务启动',restore_update_service:'恢复更新服务',exclude_drivers:'排除驱动更新',restore_drivers:'恢复驱动策略'};
+const opNames={block:'阻止直接联网',unblock:'解除联网限制',disable_start:'关闭自启',enable_start:'启用自启',disable_updates:'关闭自动更新',restore_updates:'恢复更新配置',restrict_update_service:'限制更新服务启动',restore_update_service:'恢复更新服务',exclude_drivers:'排除驱动更新',restore_drivers:'恢复驱动策略',enable_daily_pause:'开启每日顺延',stop_daily_pause:'停止每日顺延',restore_daily_pause:'停止顺延并还原日期',enable_login:'开启登录自启',disable_login:'关闭登录自启'};
 function describe(key){
  if(!key.startsWith('system.'))return names[key]||key;
  const [,op,failed]=key.split('.');
@@ -300,7 +312,7 @@ async function control(action,id){
  try{
  await call('apply_system',{...req,token:info.token});
  await render(id?7:['block','unblock'].includes(info.key)?4:page);
- toast(({block:'出站规则已写入并回读，请重新连接验证',unblock:'本应用的阻止规则已移除',disable_updates:'关闭策略已写入，系统是否采纳仍待验证',restore_updates:'自动更新配置已恢复',restrict_update_service:'启动限制已写入，请定期验证实际效果',restore_update_service:'已核对服务原配置并清除标记',exclude_drivers:'排除驱动策略已写入，系统是否采纳仍待验证',restore_drivers:'原驱动策略已恢复'})[info.key]||'启动设置已更改并回读')
+ toast(({block:'出站规则已写入并回读，请重新连接验证',unblock:'本应用的阻止规则已移除',disable_updates:'关闭策略已写入，系统是否采纳仍待验证',restore_updates:'自动更新配置已恢复',restrict_update_service:'启动限制已写入，请定期验证实际效果',restore_update_service:'已核对服务原配置并清除标记',exclude_drivers:'排除驱动策略已写入，系统是否采纳仍待验证',restore_drivers:'原驱动策略已恢复',enable_daily_pause:'已登记顺延任务，明天起检查日期',stop_daily_pause:'已停止顺延，保留现有日期',restore_daily_pause:'已停止顺延，原日期已写回，请核对内部记录',enable_login:'已登记登录自启',disable_login:'已移除登录自启'})[info.key]||'启动设置已更改并回读')
  }finally{modifying=false}
  })
 }
@@ -327,6 +339,7 @@ function change(key,value,plan=null){
 async function action(s){
  const [act,arg,v]=s.split(':'),i=Number(arg);
  if(act==='go'){detail=null;return render(i)}
+ if(act==='calendar'){detail=null;await render(5);if(page===5)return action('wu:calendar');return}
  if(act==='back'){detail=null;return render()}
  if(act==='turn'){
  if(!pane?.limit||!(i>=1&&i<=Math.ceil(pane.total/pane.limit)))return;
@@ -427,7 +440,12 @@ window.addEventListener('error',e=>fail(e.error||e.message));
  }
  await action('wu:calendar');
  measureUpdate();
- if(!article.textContent.includes('功能更新到期'))throw Error('calendar');
+ if(!article.textContent.includes('功能更新到期')||!article.textContent.includes('内部策略记录')||!article.textContent.includes('每日顺延'))throw Error('calendar');
+ if($('[data-act="policy:enable_daily_pause"]')){
+ await action('policy:enable_daily_pause');
+ if(!modal.open||!$('#detail').textContent.includes('35 天'))throw Error('renewal approval');
+ modal.close();
+ }
  await action('wu:controls');
  }
  measure(i);
@@ -468,6 +486,14 @@ window.addEventListener('error',e=>fail(e.error||e.message));
  await action('policy:disable_updates');
  if(!modal.open||!$('#detail').textContent.includes('安全修复'))throw Error('policy review');
  modal.close();
+ }
+ if(i===9){
+ if(!article.textContent.includes('登录时打开 System Good'))throw Error('login controls');
+ if($('[data-act="policy:enable_login"]')){
+ await action('policy:enable_login');
+ if(!modal.open||!$('#detail').textContent.includes('登录'))throw Error('login approval');
+ modal.close();
+ }
  }
  tested.push(i)}
  window.ipc.postMessage(JSON.stringify({op:'result',ok:true,pages:tested.length,width:innerWidth,height:innerHeight,layouts}))

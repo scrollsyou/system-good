@@ -2,6 +2,9 @@
 mod desktop;
 use system_good as sg;
 fn run() -> anyhow::Result<()> {
+    if std::env::args().nth(1).as_deref() == Some("--renew-pause") {
+        return sg::rolling::run_scheduled();
+    }
     if std::env::args().nth(1).as_deref() == Some("--confirm-system") {
         return sg::controls::confirm_admin(&std::env::args().nth(2).unwrap_or_default());
     }

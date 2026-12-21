@@ -13,7 +13,8 @@ use serde_json::{Value, json};
 #[serde(deny_unknown_fields)]
 pub struct Request {
     /// block, unblock, disable_start, enable_start, disable_updates, restore_updates,
-    /// restrict_update_service, restore_update_service, exclude_drivers or restore_drivers
+    /// restrict_update_service, restore_update_service, exclude_drivers, restore_drivers,
+    /// enable_daily_pause, stop_daily_pause, restore_daily_pause, enable_login or disable_login.
     pub kind: String,
     /// Decimal usage app id for a firewall proposal, startup id for a startup proposal. Omit for updates.
     pub target: Option<String>,
@@ -43,6 +44,11 @@ impl Request {
             }
             "disable_updates" if id.is_empty() => Action::DisableUpdates,
             "restore_updates" if id.is_empty() => Action::RestoreUpdates,
+            "enable_daily_pause" if id.is_empty() => Action::EnableDailyPause,
+            "stop_daily_pause" if id.is_empty() => Action::StopDailyPause,
+            "restore_daily_pause" if id.is_empty() => Action::RestoreDailyPause,
+            "enable_login" if id.is_empty() => Action::EnableLogin,
+            "disable_login" if id.is_empty() => Action::DisableLogin,
             "restrict_update_service" if id.is_empty() => Action::RestrictUpdateService,
             "restore_update_service" if id.is_empty() => Action::RestoreUpdateService,
             "exclude_drivers" if id.is_empty() => Action::ExcludeDrivers,

@@ -31,6 +31,12 @@ pub fn updates() -> Result<Value> {
     Ok(data)
 }
 pub fn pause_calendar() -> Result<Value> {
+    pause_details(true)
+}
+pub fn pause_summary() -> Result<Value> {
+    pause_details(false)
+}
+fn pause_details(inspect_task: bool) -> Result<Value> {
     let ux = r"SOFTWARE\Microsoft\WindowsUpdate\UX\Settings";
     let status = r"SOFTWARE\Microsoft\WindowsUpdate\UpdatePolicy\Settings";
     let date = |k| {
@@ -84,9 +90,9 @@ pub fn pause_calendar() -> Result<Value> {
             _ => {}
         }
     }
-    Ok(
-        json!({"feature":f,"quality":q,"expiration":u,"state":state,"policy":policy,"policy_key_present":managed,"source":"registry_diagnostic","renewal":"user_action_required","review_date":next.map(|x|x.to_string()),"suggested_date":suggestion.map(|x|x.to_string())}),
-    )
+    let mut result = json!({"feature":f,"quality":q,"expiration":u,"state":state,"policy":policy,"policy_key_present":managed,"source":"registry_diagnostic","review_date":next.map(|x|x.to_string()),"suggested_date":suggestion.map(|x|x.to_string())});
+    crate::rolling::annotate(&mut result, inspect_task);
+    Ok(result)
 }
 pub fn startup() -> Result<Value> {
     crate::startup::list()

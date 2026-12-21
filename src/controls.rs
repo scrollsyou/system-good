@@ -105,6 +105,11 @@ pub enum Action {
     RestoreUpdateService,
     ExcludeDrivers,
     RestoreDrivers,
+    EnableDailyPause,
+    StopDailyPause,
+    RestoreDailyPause,
+    EnableLogin,
+    DisableLogin,
 }
 impl Action {
     pub fn key(&self) -> &'static str {
@@ -119,10 +124,26 @@ impl Action {
             Self::RestoreUpdateService => "restore_update_service",
             Self::ExcludeDrivers => "exclude_drivers",
             Self::RestoreDrivers => "restore_drivers",
+            Self::EnableDailyPause => "enable_daily_pause",
+            Self::StopDailyPause => "stop_daily_pause",
+            Self::RestoreDailyPause => "restore_daily_pause",
+            Self::EnableLogin => "enable_login",
+            Self::DisableLogin => "disable_login",
         }
     }
     pub fn review(&self) -> Result<(String, bool)> {
         Ok(match self {
+            Self::EnableLogin | Self::DisableLogin => (
+                crate::login::review(matches!(self, Self::EnableLogin))?,
+                false,
+            ),
+            Self::EnableDailyPause | Self::StopDailyPause | Self::RestoreDailyPause => (
+                crate::rolling::review(
+                    matches!(self, Self::EnableDailyPause),
+                    matches!(self, Self::RestoreDailyPause),
+                )?,
+                true,
+            ),
             Self::Block(path) => (
                 format!(
                     "阻止程序直接出站\n{}\n适用于所有网络，包括局域网。代理转发或其他路径可能绕过规则。",
@@ -194,6 +215,11 @@ impl Action {
             Self::RestoreUpdateService => crate::update_service::apply(true),
             Self::ExcludeDrivers => policy::drivers(false),
             Self::RestoreDrivers => policy::drivers(true),
+            Self::EnableDailyPause => crate::rolling::apply(true, false),
+            Self::StopDailyPause => crate::rolling::apply(false, false),
+            Self::RestoreDailyPause => crate::rolling::apply(false, true),
+            Self::EnableLogin => crate::login::apply(true),
+            Self::DisableLogin => crate::login::apply(false),
         }
     }
     pub fn execute(&self) -> Result<()> {

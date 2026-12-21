@@ -1,6 +1,6 @@
 # System Good 使用指南
 
-本页对应已发布的 v0.1.0 观察版。测试版 3 的[更新控制、后台检查验证与 MCP 说明](windows-controls.md)另列，实验功能尚未发包。
+本页对应已发布的 v0.1.0 观察版。测试版 4 的[更新控制、每日顺延与 MCP 说明](windows-controls.md)另列，实验功能尚未发包。
 
 [返回项目首页](../README.md) · [下载 Windows 11 x64 绿色版](https://github.com/scrollsyou/system-good/releases/download/v0.1.0/SystemGood-v0.1.0-win-x64.zip) · [发布说明](https://github.com/scrollsyou/system-good/releases/tag/v0.1.0)
 

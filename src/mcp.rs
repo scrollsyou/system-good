@@ -86,9 +86,13 @@ impl Server {
             Ok(json!({"changes":rows}))
         })
     }
-    #[tool(description = "Read recording options and retention.")]
+    #[tool(description = "Read recording options, retention and login startup registration.")]
     fn settings_get(&self) -> Output {
-        self.run(|c, _| db::settings(c))
+        self.run(|c, _| {
+            let mut settings = db::settings(c)?;
+            settings["login"] = json!(crate::login::status());
+            Ok(settings)
+        })
     }
     #[tool(
         description = "Read collection sources, observed batches and loss counts. Coverage can be incomplete."
@@ -109,7 +113,7 @@ impl Server {
         self.usage(q, true)
     }
     #[tool(
-        description = "Read Windows Update pause, policy, service and driver settings. No online search."
+        description = "Read pause calendar, policy dates, dates_aligned, daily renewal status, service and driver settings. No search. Matching dates do not prove enforcement."
     )]
     fn updates_status(&self) -> Output {
         self.run(|_, _| crate::system::updates())

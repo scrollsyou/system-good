@@ -73,6 +73,23 @@ fn actual_stdio_session() {
     assert!(!tools.iter().any(|t| t["name"] == "change_apply"));
     assert!(tools.iter().any(|t| t["name"] == "system_plan"));
     assert!(tools.iter().any(|t| t["name"] == "updates_verify"));
+    let settings = request("settings_get", json!({}));
+    assert!(settings["result"]["structuredContent"]["login"].is_string());
+    let status = request("updates_status", json!({}));
+    assert!(status["result"]["structuredContent"]["renewal"]["state"].is_string());
+    assert!(status["result"]["structuredContent"]["dates_aligned"].is_boolean());
+    for kind in [
+        "enable_daily_pause",
+        "stop_daily_pause",
+        "restore_daily_pause",
+        "enable_login",
+        "disable_login",
+    ] {
+        assert_eq!(
+            request("system_plan", json!({"kind":kind,"target":"not-allowed"}))["result"]["isError"],
+            true
+        );
+    }
     let report = request("updates_verify", json!({}));
     let content = &report["result"]["structuredContent"];
     assert!(content["background_checks"].is_number());

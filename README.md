@@ -1,9 +1,9 @@
 <h1 align="center"><img src="docs/images/mark.svg" width="31" alt=""> System Good</h1>
 
 > [!IMPORTANT]
-> **测试版 3 · 只看开关，怎么知道 Windows 昨晚还在检查更新？** 进入「更新管理 → 验证实际效果」，按时间核对后台扫描，区分系统补丁、Defender 和商店更新。本分支也支持按程序限网和管理自启。更新服务限制和驱动排除仍在实验阶段，家庭版长期停更未通过验收，暂未发包。[查看实测记录](docs/windows-controls.md)
+> **测试版 4 · 每天把暂停日期往后推一天**。进入「更新管理 → 暂停与顺延」，对照设置页和内部策略日期。还可在「验证实际效果」查看后台扫描、系统补丁、Defender 和商店更新。每日顺延默认关闭，仍需实机跨天验证，无法保证永久停更。测试分支暂未发包。[查看操作与验收记录](docs/windows-controls.md)
 >
-> [联网规则](docs/images/controls/firewall.png) · [自启管理](docs/images/controls/startup-controls.png) · [更新管理](docs/images/controls/update-policy.png) · [验证实际效果](docs/images/controls/update-verify.png)
+> [联网规则](docs/images/controls/firewall.png) · [自启管理](docs/images/controls/startup-controls.png) · [更新管理](docs/images/controls/update-policy.png) · [每日顺延](docs/images/controls/daily-pause.png) · [验证实际效果](docs/images/controls/update-verify.png)
 
 | 限制程序联网 | 关闭应用自启 | 查看 Windows 后台检查 |
 | --- | --- | --- |

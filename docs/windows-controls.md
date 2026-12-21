@@ -54,6 +54,25 @@
 
 仅在用户或获授权的客户端请求时读取 [Windows Update ETL](https://learn.microsoft.com/en-us/windows/deployment/update/windows-update-logs) 和 WindowsUpdateClient 事件 41、19、20。最多读取最近 48 个 ETL 文件、合计 64 MiB，每个事件通道最多 2048 条。明细保留最近 64 个时间和完成状态，每页 6 条。不导出更新标题、日志原文、机器名或路径，不创建新跟踪会话。
 
+## 每日顺延和登录自启
+
+[![每日顺延与策略日期待核实的演示界面](images/controls/daily-pause.png)](images/controls/daily-pause.png)
+
+测试版 4 增加两个独立开关，初始均为关闭。
+
+| 入口 | 作用 |
+| --- | --- |
+| 更新管理 → 暂停与顺延 → 开启每日顺延 | 先在 Windows 设置里暂停更新。管理员确认后登记当前期限，从次日起按经过的本地自然日顺延，每天最多写一次，最长至当天起 35 天。 |
+| 设置中心 → 启动方式 → 开启登录自启 | 在当前用户的 Run 项登记桌面程序。下次登录打开界面，沿用静默记录配置。移动程序前请先关闭。 |
+
+**只想顺延时无需自启主界面。** 授权后，任务计划程序中的可见任务 `System Good - Daily Pause - <编号>` 在授权管理员登录和本地时间每天 08:00 触发。仅使用该管理员的交互登录令牌，不保存密码、不唤醒电脑。授权账户未登录时不会运行，登录后补算漏掉的天数。若实际暂停已到期，不会重新暂停。关闭主界面不影响任务。
+
+**如何核实**　开启当天保留原日期。次日任务执行后先看「日历请求」，再对比「内部策略记录」。两种更新的内部截止时间可能稍后才同步。若一直不一致，请以较早日期安排复核，并在「验证实际效果」查看后台检查和安装事件。任务已登记或日期一致都不能保证永久停更。系统可能继续检查更新或更新 Defender。长期暂停可能推迟安全修复。
+
+**如何停止**　「停止顺延」保留当前日历。「停止并还原日期」只在原到期日尚未过去、当前日期仍符合上一次请求时提供。两者均尝试移除专用任务和执行副本。用户手动恢复、外部改期、检测到管理策略或读写失败时不再继续顺延，需回到本页核对并清理。升级或删除绿色目录前请先移除任务，否则已授权的副本仍可能运行。
+
+**实现范围**　计划任务使用 Program Files 下受保护的 Rust 程序副本，执行时校验路径和文件摘要，无需常驻服务。仅在明确授权后写入计划状态和 Windows Update 设置页的三个截止时间，使用注册表事务避免部分写入。只读核对内部 PolicyState，不写该状态、不触发扫描、不修改系统时钟、服务或 Windows 自带任务。微软说明[可以在当天起 35 天内再次延长](https://support.microsoft.com/en-us/windows/deployment/updates-lifecycle/pause-updates-in-windows)，本工具通过设置页注册表请求延期的方式属于实验实现，兼容性取决于系统版本。
+
 ## 分开调整策略、服务和暂停日历
 
 [![分开控制更新策略、服务和驱动](images/controls/update-policy.png)](images/controls/update-policy.png)
@@ -68,7 +87,7 @@ Windows 11 家庭版实测中，策略能写入，但[旧版 Windows 更新代�
 | 排除驱动（实验） | 仅配置 [ExcludeWUDriversInQualityUpdate](https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-update#excludewudriversinqualityupdate)。官方支持版本表未列出家庭版。此策略针对质量更新中的驱动，可能错过驱动修复。还原时区分未配置和原值 0。 |
 | [暂停日历](https://support.microsoft.com/en-us/windows/deployment/updates-lifecycle/pause-updates-in-windows) | 单次最多选到从当天起 35 天内，可再次手动延长。「到期前 7 天提醒」仅在运行概览提示，不会自动续期。 |
 
-新开关默认不启用。每行各自保存原配置，恢复一行不会撤销其他行。若要恢复更新能力，先恢复服务，再根据需要恢复策略和驱动，并核对暂停日历。程序不修改 Defender 配置、系统时间或已有暂停日期。不对配置进行后台反复写入。
+每行各自保存原配置，恢复一行不会撤销其他行。若要恢复更新能力，先关闭顺延、恢复服务，再根据需要恢复策略和驱动，并核对暂停日历。只有单独授权的每日顺延会自动请求改期。
 
 ### 参考项目和取舍
 
@@ -94,6 +113,8 @@ Windows 11 家庭版实测中，策略能写入，但[旧版 Windows 更新代�
 | 后台在线检查 | 另一次用户配置关闭策略后，在已有 ETL 中检出两次协调器后台在线检查，Rust 和独立只读脚本结果一致 | 只读验证通过，关闭策略未阻止全部扫描 |
 | 限制服务启动 | 实机只读核对服务运行和停止状态。模拟服务验证写入、恢复、拒绝访问、冲突、系统重置 | 未实机写入 |
 | 排除质量更新中的驱动 | 在 Windows 私有注册表验证原值、恢复及与已有关闭策略隔离 | 未实机写入 |
+| 每日顺延 | 隔离测试覆盖按天计算、漏跑、重复登录、日期恢复、外部改期和停止保护。实机只读核对任务 XML 与暂停日历。私有注册表不支持系统事务，日期写入测试在隔离数据上验证 | 真实注册任务、跨天写入和系统采纳待验收 |
+| 登录自启 | 私有注册表验证登记、同名冲突与撤销，界面验证确认框 | 真实登录待验收 |
 | 桌面与 MCP | 十页读取、复核窗口、真实 stdio 配对、脱敏、拒绝、过期、版本失效和撤权测试 | 通过 |
 
 实测调用桌面端使用的复核、执行与审计逻辑。系统写入测试在管理员环境下进行。没有在日常电脑注销、重启、主动安装更新或重新配置远程访问。尚需在可还原的 Windows 11 环境复测普通用户提权与取消、重新登录或重启后的启动行为，以及跨暂停到期日和正常更新周期的实际更新行为。仅靠注册表回读无法完成这些验收。
@@ -109,6 +130,10 @@ Windows 11 家庭版实测中，策略能写入，但[旧版 Windows 更新代�
 | `disable_updates`、`restore_updates` | 省略 |
 | `restrict_update_service`、`restore_update_service` | 省略，不接受服务名 |
 | `exclude_drivers`、`restore_drivers` | 省略 |
+| `enable_daily_pause`、`stop_daily_pause`、`restore_daily_pause` | 省略，依次为登记、停止并保留日历、停止并尝试还原原日期 |
+| `enable_login`、`disable_login` | 省略，仅本应用的当前用户登录项 |
+
+用 `settings_get.login` 查看自启登记。用 `updates_status` 查看 `renewal` 的任务状态、上次核对时间、是否可还原，并核对 `expiration`、`policy_feature`、`policy_quality` 和 `dates_aligned`。上述系统操作都只能经 `system_plan` 提案，不允许自定义任务命令或文件路径。
 
 客户端可直接调用只读 `updates_verify`，无参数。它在授权天数内提供检查时间和分类计数。`background_observed` 表示识别到后台在线检查，`inconclusive` 表示未确认。检查 `partial`、`failed_sources` 和实际时间范围，切勿将零次推断为永久停更。
 
